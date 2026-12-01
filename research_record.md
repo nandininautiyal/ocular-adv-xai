@@ -1,8 +1,8 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 1 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
+Last updated: 1 Dec 2026 (evening). Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
 
-**Where we stand.** The corrected re-benchmark of the base paper's attacks (C1) holds. The explanation-shift study (C2) and the defence-restoration study (C3) are being re-run with validated eye masks and adaptive attacks (notebook 4, running). The extension asked for by the supervisor (novelty in the model, the masks and the explanation method) is built and partly run: validated eye masks (done), two attention models trained under a leak-free cross-session protocol (done), baseline and plain-pooling models (training), part-level Shapley explanations under attack (notebook 3, next).
+**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done, results to be added), part-level Shapley explanations under attack (notebook 3, next).
 
 ---
 
@@ -13,11 +13,11 @@ Last updated: 1 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adv
 | # | Contribution | Status (1 Dec) | Evidence |
 | --- | --- | --- | --- |
 | C1 | Corrected re-benchmark of the base paper's white-box attacks | **Holds** | 300-image ablation, 25 Oct (section 4.2) |
-| C2 | Explanation shift under attack, with controls | **Reframed** on 31 Oct; re-run with learned masks running (notebook 4) | 27 Oct run (section 4.3) |
-| C3 | Do defences restore explanations, judged per condition and under adaptive attack | Re-run running (notebook 4) | 27 Oct run; adaptive attacks pending |
+| C2 | Explanation shift under attack, with validated masks and controls | **Holds, per condition**: attacks move maps more than noise in 42 of 42 groups, including failed attacks; successful attacks take iris mass from the true-class map | Notebook 4, 1 Dec (section 4.3) |
+| C3 | Do defences restore explanations | **Holds, reframed**: label restoration does not restore the explanation; both defences fall to adaptive attacks at every budget | Notebook 4, 1 Dec (sections 4.3, 4.4) |
 | C4 | Training-free attack detection from explanation consistency | **Dropped** 31 Oct | Explanations add nothing over prediction alone (AUROC 0.927 vs 0.925); already published for generic images |
-| E1 | Validated anatomical eye masks for VISOB | **Done** | 60 hand labels, section 4.6 |
-| E2 | Anatomy-guided attention (mask-supervised attention, masks needed only in training) | **Trained** (1 seed); comparison models training | Section 4.7 |
+| E1 | Validated anatomical eye masks for VISOB | **Done** | 60 hand labels, section 4.7 |
+| E2 | Anatomy-guided attention (mask-supervised attention, masks needed only in training) | **Trained** (1 seed); comparison models trained, results to be added | Section 4.8 |
 | E3 | Anatomical Shapley Attribution (ASA): exact Shapley values over eye-part groups, under attack and defence, with matched noise controls | Built and tested on synthetic data; VISOB run next (notebook 3) | — |
 
 Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection).
@@ -70,11 +70,11 @@ Dates are commit or run dates. PR numbers refer to `nandininautiyal/ocular-adv-x
 
 Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 
-- **30 Nov, notebook 1** (account A, `main` 97ce92b): cross-session split and open-set list built; training masks for all 44,886 split images (60 from hand labels, 44,826 segmented by the periorbital model in 82 min); 1,200-image explanation pool (4 verification images per class); timing run. Results in sections 4.5 and 4.6.
-- **30 Nov, notebook 1b** (CPU session): **eye masks validated** against the 60 hand labels. Section 4.6.
-- **30 Nov – 1 Dec, notebook 2** (account A, `main` ca7cae0): **`attn_mask` and `attn` trained** (40 epochs each, 380 and 370 min, one per T4) and evaluated. Section 4.7.
-- **1 Dec, notebook 2** (account B): `baseline` + `gap` under the same recipe. A first attempt failed after 18 min (an older notebook copy required masks); restarted. **Running.**
-- **1 Dec, notebook 4** (formerly `next_run`, account A): base paper's model under attack and defence with learned masks, adaptive attacks, verification. **Running.**
+- **30 Nov, notebook 1** (account A, `main` 97ce92b): cross-session split and open-set list built; training masks for all 44,886 split images (60 from hand labels, 44,826 segmented by the periorbital model in 82 min); 1,200-image explanation pool (4 verification images per class); timing run. Results in sections 4.6 and 4.7.
+- **30 Nov, notebook 1b** (CPU session): **eye masks validated** against the 60 hand labels. Section 4.7.
+- **30 Nov – 1 Dec, notebook 2** (account A, `main` ca7cae0): **`attn_mask` and `attn` trained** (40 epochs each, 380 and 370 min, one per T4) and evaluated. Section 4.8.
+- **1 Dec, notebook 2** (account B): `baseline` + `gap` under the same recipe. A first attempt failed after 18 min (an older notebook copy required masks); restarted and **finished**. Results to be added to section 4.8.
+- **1 Dec, notebook 4** (formerly `next_run`, account A, `main` dab100e, 3.5 h): base paper's model with learned masks for all 13,868 test images; experiment v2 on the same 600 images as 25 and 27 Oct (89,382 rows, 165 min); adaptive attacks on 300 of them (86 min); verification P1 and P3; dataset check (72 min); analysis v2. Every step and every hard check passed. Results in sections 4.3–4.5.
 
 ---
 
@@ -100,7 +100,9 @@ Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 
 ### 4.1 Base paper's model (random split)
 
-Test accuracy **97.96 %** (13,585 of 13,868), margin-free logits. Because of the leakage found on 31 Oct, this number reproduces the base paper but does not measure generalisation to new sessions.
+Test accuracy **97.96 %** (13,585 of 13,868), margin-free logits; reproduced exactly on 1 Dec. Because of the leakage (section 4.5), this number reproduces the base paper but does not measure generalisation.
+
+Verification (notebook 4): P1, all same-eye pairs of the random-split test set (inflated, base-paper protocol only): EER 0.83 % [0.64, 1.02], TAR at FAR 1 % 99.2 %. **P3, 283 unseen subjects, enrollment templates vs verification probes: EER 8.10 % [7.71, 8.49], TAR at FAR 1 % 53.8 %, rank-1 38.8 %.** This P3 run kept frames numbered 1010 and up (42,364 enrollment images against 22,357 in the cross-session runs of section 4.8), so it is not exactly the protocol of the new models.
 
 ### 4.2 C1: the released attack code under-reports attack success
 
@@ -113,24 +115,59 @@ On the same model and the same 300 images at the paper's setting (ε = 0.001, fl
 
 Causes: BIM, MIM and PGD skip the ε-ball projection or apply it only at the end; softmax is applied twice; the released "CW" is sign steps plus noise. This explains why the paper's BIM success rates (0.68–4.43 %) are implausibly low.
 
-### 4.3 C2 and C3 on the base paper's model (27 Oct run, heuristic masks)
+### 4.3 Attacks, explanations and defences on the base paper's model (notebook 4, 1 Dec)
 
-- All 24 white-box conditions move heatmaps more than same-budget random noise.
-- "Attention moves from the eye to the periocular skin" **does not hold as stated**: drift towards each region's area share explains 61–83 % of the shift.
-- **What holds:** after a successful attack, the true-class map loses its eye-centred structure while the adversarial-class map stays on the eye (FGSM 4/255, LayerCAM, mass outside the ellipse: +0.163 vs +0.006; failed attacks −0.045).
-- Restoration (C3): the pooled gap "restored 0.84 vs not restored 0.68" is mostly the mix of attacks (+0.049 within attack × budget × defence conditions); the 0.98 noise reference had no defence applied. To be judged per condition and under adaptive attack.
-- CW: 8-bit rounding undid 37.5 % of the CW successes in this run (confidence margin added since).
-- Detection (C4, dropped): prediction alone AUROC 0.925; prediction + explanation 0.927; explanation alone 0.872; Feature Squeezing 0.887.
+600 correctly classified test images (2 per subject, seed 2; the same images as 25 and 27 Oct), 8-bit budgets of 1, 2 and 4 levels, learned eye masks, LayerCAM and Eigen-CAM explaining the true class (and the adversarial class when the prediction flips). CIs: 95 % subject-cluster bootstrap; tests: Wilcoxon on per-subject means, Holm-corrected.
 
-**Caveat found 30 Nov:** the heuristic masks used here agree poorly with hand labels (sclera IoU 0.17, section 4.6). Part-level statements from this run are superseded by notebook 4.
+**Attack success** (prediction flipped):
 
-### 4.4 Data findings
+| Attack | 1/255 | 2/255 | 4/255 |
+| --- | --- | --- | --- |
+| PGD | 100 % | 100 % | 100 % |
+| BIM | 100 % | 100 % | 100 % |
+| MIM | 99.5 % | 100 % | 100 % |
+| FGSM | 80.8 % | 85.7 % | 89.0 % |
 
-- Random split: 98.2 % of test images share subject, device, lighting, eye and session with training images.
-- Synthetic frames: frames numbered 1010+ (43,716 enrollment and 1,350 verification images left out of the cross-session split).
-- One unreadable image: `iphone_day_light_short/verification_right_eye/3320/3320_1003_r_c.png` (open set), skipped by `15`.
+CW (κ = 5, judged after 8-bit rounding): 100 % (27 Oct, without the confidence margin: 62.5 %). Patch occlusion at the iris: 54.8 %. Monocle: 52.3 % (placement: Haar 432, iris 168 images). Same-budget noise flips 0–0.5 %.
 
-### 4.5 Eye-part coverage (cross-session split, learned masks)
+**C2, explanations move under attack:**
+
+- In 42 of 42 white-box attack × budget × XAI × target × outcome groups (≥ 10 images), maps move more than under same-budget noise. LayerCAM Spearman with the clean map: 0.58–0.68 after successful attacks, against 0.94–0.99 under noise.
+- **Failed attacks move the map too.** FGSM, LayerCAM, true class, failed attacks: 0.69 / 0.60 / 0.52 at 1 / 2 / 4 of 255, against 0.99 / 0.98 / 0.94 for noise on the same images (Holm p < 1e-10 at every budget). The explanation is disturbed even when the decision is not.
+- **Iris mass of the true-class LayerCAM map** after the attack: FGSM 4/255 −0.100 [−0.120, −0.085]; FGSM 2/255 −0.097 [−0.116, −0.079]; PGD 2/255 −0.085 [−0.098, −0.069].
+- **Skin mass** (outside every eye part) of the true-class map after successful white-box attacks: +0.038 to +0.082 (medians over 12 conditions); adversarial-class map +0.017 to +0.045; failed FGSM attacks −0.036 to −0.043. The true-class shift is larger than the adversarial-class shift in 12 of 12 conditions and larger than same-budget noise in 7 of 12; the adversarial-class shift exceeds noise in 0 of 12. After a successful attack, the evidence for the true identity leaves the iris; the evidence for the new identity stays close to where the clean evidence was.
+- **Area-baseline null.** Part of the shift is the map spreading towards uniform: after successful attacks the true-class map closes 28–46 % of the gap to a uniform map (noise: 0 %); the null explains R² 0.29–0.90 of the attack-induced shift across 62 groups (chance 0.20). Clean LayerCAM maps put 0.40 of their mass on skin, which covers about 0.65 of the image (enrichment 0.60).
+- Occlusion attacks are reported separately: the occluder hides part of the eye, so part of their shift is mechanical.
+
+**C3, defences and explanations (non-adaptive attacks):**
+
+- Label restoration falls with the budget: PGD + JPEG restores 54 % / 40 % / 6 % at 1 / 2 / 4 of 255; PGD + 4-bit depth 37 % / 20 % / 1 %; MIM at 2/255 or more ≤ 1 %; CW 90 % (JPEG) and 79 % (bit depth).
+- The defence alone flips clean images (4-bit depth 4.7 %, JPEG 0.5 %) and moves clean maps (LayerCAM Spearman 0.92 for bit depth, 0.95 for JPEG).
+- **A restored label is not a restored explanation.** Within attack × budget × defence conditions, maps of label-restored images are only slightly closer to the defended clean map than maps of not-restored images: LayerCAM +0.052 [+0.027, +0.075], Eigen-CAM +0.028 [+0.018, +0.037]. Pooling over conditions (the earlier analysis) inflates this to +0.171 and +0.079. Against the matched control (same-budget noise plus the same defence), restored maps are further from the defended clean map by 0.180 [0.164, 0.196] (LayerCAM) and 0.098 [0.087, 0.110] (Eigen-CAM), p < 1e-10.
+
+**Superseded:** the 27 Oct run (heuristic masks) pointed the same way (true-class mass outside the ellipse +0.163 vs adversarial-class +0.006 at FGSM 4/255), but its masks agree poorly with hand labels (sclera IoU 0.17, section 4.7). Quote the 1 Dec numbers. The dropped detection result (C4): prediction alone AUROC 0.925, prediction + explanation 0.927.
+
+### 4.4 Defences under adaptive attack (notebook 4, 300 images, one per subject)
+
+Success after the defence (20 attack steps; Wilson 95 % CIs in `summary_adaptive_v2.json`):
+
+| Attack | 1/255 JPEG | 1/255 bit depth | 2/255 JPEG | 2/255 bit depth | 4/255 JPEG | 4/255 bit depth |
+| --- | --- | --- | --- | --- | --- | --- |
+| PGD (defence unknown to the attacker) | 29 % | 50 % | 49 % | 71 % | 86 % | 99 % |
+| BPDA-PGD | 99 % | 100 % | 100 % | 100 % | 100 % | 100 % |
+| Transform-robust PGD | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % |
+
+Neither JPEG (quality 75) nor 4-bit depth gives robustness against an attacker who accounts for it, even at one 8-bit level. After adaptive attacks, defended LayerCAM maps keep a Spearman of 0.59–0.64 with the defended clean map (non-adaptive PGD at 1/255 + JPEG: 0.85). Cost relative to PGD: BPDA 1.45×, transform-robust PGD 2.59×.
+
+### 4.5 Data findings (dataset check, notebook 4)
+
+- 134,258 images of 583 subjects (official VISOB 1.0: 550). Enrollment 88,552 images against 48,250 official; verification 45,706 against 46,797.
+- **Synthetic frames confirmed.** Frames numbered 1010 and up make up 49.4 % of enrollment and 3.0 % of verification images. Of the 43,716 such enrollment frames, 22.6 % are transformed copies of genuine frames of the same bucket (rotated in 54 %, brightness or contrast changed in about 46 %) and 0.4 % near copies, against a 1.0 % flag rate on genuine frames. They are 2.9× sharper and 1.7× noisier than the genuine frames of their bucket (Wilcoxon p ≈ 0), and 83 % of their buckets jump from fewer frames straight to 1010.
+- **Leakage in the base paper's random split:** 99.2 % of test images share a bucket (subject, device, light, eye, session) with training or validation images; 89.7 % have an adjacent frame there. 4,636 of the 13,585 correctly classified test images are enrollment frames numbered 1010 and up (990 of them copies).
+- 22 exactly duplicated image pairs; one unreadable image (`iphone_day_light_short/verification_right_eye/3320/3320_1003_r_c.png`, open set), skipped.
+- Consequence (decided 31 Oct, confirmed here): the cross-session protocol and `--max-frame 1009` for every new model.
+
+### 4.6 Eye-part coverage (cross-session split, learned masks)
 
 Share of the 256 × 256 model input, mean over images:
 
@@ -145,7 +182,7 @@ Share of the 256 × 256 model input, mean over images:
 
 The brow lies outside most VISOB crops; brow results will not be interpreted.
 
-### 4.6 E1: the learned eye masks agree with hand labels (60 images, 60 subjects)
+### 4.7 E1: the learned eye masks agree with hand labels (60 images, 60 subjects)
 
 | Part | Learned masks, IoU [95 % CI] | Fixed heuristic masks, IoU [95 % CI] |
 | --- | --- | --- |
@@ -161,7 +198,7 @@ Learned minus heuristic IoU: iris +0.434 [0.401, 0.465], sclera +0.702 [0.657, 0
 
 **Caveat:** most labels were corrected from the model's prefill; a few were drawn from scratch. Without the pack's `sample.csv` the two cannot be separated, so these figures are an upper bound on the model's accuracy.
 
-### 4.7 E2: anatomy-guided attention (cross-session, seed 1)
+### 4.8 E2: anatomy-guided attention (cross-session, seed 1)
 
 | | `attn_mask` (mask-supervised attention) | `attn` (same head, no mask loss) |
 | --- | --- | --- |
@@ -179,13 +216,12 @@ Learned minus heuristic IoU: iris +0.434 [0.401, 0.465], sclera +0.702 [0.657, 0
 - Both models reached the 40-epoch cap; validation loss had plateaued (`attn`: −0.01 over its last 10 epochs at the minimum learning rate).
 - Confidence intervals are over test images, not over training runs: one seed per model.
 
-### 4.8 Pending
+### 4.9 Pending
 
 | Run | Gives | Status |
 | --- | --- | --- |
-| Notebook 2, account B: `baseline`, `gap` | the base paper's head and plain pooling under the same recipe; completes table 4.7 | running |
-| Notebook 4: base paper's model, learned masks, adaptive attacks, verification | C2 and C3 with validated masks; restoration under adaptive attack | running |
-| Notebook 3: gradient-masking check (`24`) and ASA (`22`, `23`) on `attn_mask`, `attn`, `baseline` | E3; where each model looks part by part; how attacks and defences move it; which robustness numbers are valid | after both notebook 2 runs |
+| Notebook 2, account B: `baseline`, `gap` | the base paper's head and plain pooling under the same recipe; completes table 4.8 | finished; numbers to be added |
+| Notebook 3: gradient-masking check (`24`) and ASA (`22`, `23`) on `attn_mask`, `attn`, `baseline` | E3; part-level reliance per model under attack and defence; which robustness numbers are valid | next (account B) |
 
 ---
 
@@ -203,6 +239,8 @@ Learned minus heuristic IoU: iris +0.434 [0.401, 0.465], sclera +0.702 [0.657, 0
 | 22 Nov | Epoch cap 40 for new models | Cross-session baseline needed 27 of 30 epochs |
 | 30 Nov | Learned masks for training; 60 hand labels kept for validation | Hand labels exist for 60 images only |
 | 30 Nov | Brow not interpreted | Present in 8–9 % of images; IoU 0.15 |
+| 1 Dec | Robustness and restoration claims only under adaptive attack | BPDA and transform-robust PGD break both defences at every budget |
+| 1 Dec | Region shifts reported per condition, with the area null and the noise control | The general claim holds in 7 of 12 conditions only |
 | 1 Dec | Notebook 3 explains `attn_mask`, `attn`, `baseline`; `parts` and `attnet_gate` not trained | Time and GPU quota |
 
 ---
@@ -228,6 +266,8 @@ Learned minus heuristic IoU: iris +0.434 [0.401, 0.465], sclera +0.702 [0.657, 0
 | Masks, split, timing | notebook 1, 30 Nov | 97ce92b |
 | Mask validation | notebook 1b, 30 Nov | 97ce92b |
 | `attn_mask`, `attn` | notebook 2 (account A), 30 Nov – 1 Dec | ca7cae0 |
+| C2, C3, adaptive attacks, P1 / P3 of the base model, dataset check | notebook 4 (account A), 1 Dec, `results.zip` | dab100e |
+| `baseline`, `gap` | notebook 2 (account B), 1 Dec | dab100e |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
@@ -235,8 +275,8 @@ Result files are kept in the Kaggle notebook outputs (private) and are not commi
 
 ## 8. Next steps (to 5 Dec)
 
-1. Finish account B's `baseline` + `gap`; add its row to table 4.7.
-2. Finish notebook 4; replace section 4.3's part-level results with the learned-mask results; add adaptive-attack restoration.
-3. Run notebook 3 (account B, sharing account A's notebooks 1 and 2); add section 4.9 (gradient-masking verdicts, ASA per model).
+1. Add account B's `baseline` and `gap` results to table 4.8 (base paper's head vs attention, same protocol).
+2. Run notebook 3 (account B, sharing account A's notebooks 1 and 2); add section 4.10 (gradient-masking verdicts, ASA per model).
+3. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
 4. Collect all outputs in one private results folder; one sentence per claim for the paper.
 5. Repo: commit notebooks 2–4, delete `src/generated_masks.zip` and the Phase 0 files, update AGENTS.md, make the repository private.
