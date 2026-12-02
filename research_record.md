@@ -1,8 +1,8 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 1 Dec 2026 (evening). Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
+Last updated: 2 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
 
-**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (notebook 3, next).
+**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision).
 
 ---
 
@@ -18,7 +18,7 @@ Last updated: 1 Dec 2026 (evening). Base paper: Krishnamurthy & Rattani, *ABRobO
 | C4 | Training-free attack detection from explanation consistency | **Dropped** 31 Oct | Explanations add nothing over prediction alone (AUROC 0.927 vs 0.925); already published for generic images |
 | E1 | Validated anatomical eye masks for VISOB | **Done** | 60 hand labels, section 4.7 |
 | E2 | Anatomy-guided attention (mask-supervised attention, masks needed only in training) | **Done** (1 seed): pooling heads halve the base paper's open-set EER at 1/6.5 of its size; learned attention is best; mask supervision costs part of that gain | Section 4.8 |
-| E3 | Anatomical Shapley Attribution (ASA): exact Shapley values over eye-part groups, under attack and defence, with matched noise controls | Built and tested on synthetic data; VISOB run next (notebook 3) | — |
+| E3 | Anatomical Shapley Attribution (ASA): exact Shapley values over eye-part groups, under attack and defence, with matched noise controls | **Done**: most faithful attribution in every model; shows attacks turn the eye parts against the true identity; shows the mask-supervised attention is plausible but not faithful | Notebook 3, 2 Dec (section 4.9) |
 
 Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection).
 
@@ -75,6 +75,7 @@ Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 - **30 Nov – 1 Dec, notebook 2** (account A, `main` ca7cae0): **`attn_mask` and `attn` trained** (40 epochs each, 380 and 370 min, one per T4) and evaluated. Section 4.8.
 - **1 Dec, notebook 2** (account B, `main` ca7cae0): **`baseline` and `gap` trained** under the same recipe (39 and 35 epochs, both stopped early; 350 and 317 min) and evaluated. A first attempt failed after 18 min (an older notebook copy required masks). Section 4.8.
 - **1 Dec, notebook 4** (formerly `next_run`, account A, `main` dab100e, 3.5 h): base paper's model with learned masks for all 13,868 test images; experiment v2 on the same 600 images as 25 and 27 Oct (89,382 rows, 165 min); adaptive attacks on 300 of them (86 min); verification P1 and P3; dataset check (72 min); analysis v2. Every step and every hard check passed. Results in sections 4.3–4.5.
+- **1–2 Dec, notebook 3** (account A, `main` 3f9c8cb, 7.9 h): gradient-masking check on `attn_mask`, `attn`, `baseline` (100 images each, no flags) and Anatomical Shapley Attribution on 96 common images (51 conditions per image, three hiding methods, KernelSHAP / LIME baselines, verification pairs), then analysis. Section 4.9.
 
 ---
 
@@ -217,17 +218,54 @@ Same backbone, data, recipe and evaluation; only the head between the 8 × 8 × 
 - **The base paper's head generalises worst.** Its Flatten layer gives every one of the 64 cell positions its own 2,048 × 1,024 weights (134 M of its 155 M parameters). It overfits: training accuracy 98.9 % against 91.3 % on validation (validation loss 3.77, against 1.94 for `gap`). On unseen subjects its EER is twice that of any pooling head (12.6 % against 5.0–6.4 %); on training subjects, twice as well (2.4 % against 1.1–1.3 %).
 - **Pooling heads are 6.5 × smaller and better.** Averaging over cells (`gap`) already halves the open-set EER.
 - **Learned attention helps further:** `attn` beats `gap` on unseen subjects (5.00 % [4.72, 5.32] against 6.37 % [5.99, 6.74], intervals apart).
-- **Mask supervision gives part of that back:** `attn_mask` (5.94 % [5.60, 6.28]) is between `attn` and `gap`, its interval overlapping `gap`'s. On training subjects all three pooling heads are equal within their intervals. Hypothesis for notebook 3: pulling the attention to the eye discards periocular context that helps separate new identities.
+- **Mask supervision gives part of that back:** `attn_mask` (5.94 % [5.60, 6.28]) is between `attn` and `gap`, its interval overlapping `gap`'s. On training subjects all three pooling heads are equal within their intervals. Notebook 3 (section 4.9) is consistent with this: `attn` puts the largest share of its evidence on skin (0.625) and `attn_mask` moves about 0.05 of it to the lid and sclera, while its attention map, pulled onto the eye, no longer reflects what the decision rests on.
 - The mask loss (KL between the attention map and the eye region) fell from 0.22 to 0.045 in training and from 0.12 to 0.048 on validation: the attention of `attn_mask` is anchored on the eye without overfitting.
 - `attn` and `attn_mask` reached the 40-epoch cap with validation loss plateaued (`attn`: −0.01 over its last 10 epochs at the minimum learning rate); `baseline` and `gap` stopped early.
 - For reference, the base paper's original model (random split, synthetic frames kept in the templates) has a P3 EER of 8.10 % (section 4.1); the protocols differ, so the like-for-like comparison is the `baseline` column.
 - Confidence intervals are over test images and subjects, not over training runs: one seed per model.
 
-### 4.9 Pending
+### 4.9 E3: Anatomical Shapley Attribution and the gradient-masking check (notebook 3, 2 Dec)
 
-| Run | Gives | Status |
-| --- | --- | --- |
-| Notebook 3: gradient-masking check (`24`) and ASA (`22`, `23`) on `attn_mask`, `attn`, `baseline` | E3; part-level reliance per model under attack and defence; which robustness numbers are valid | next (account B) |
+96 test images (one per subject) that `attn_mask`, `attn` and `baseline` all classify correctly; 51 conditions per image (clean, noise, FGSM / PGD / attention-scaled PGD at 1, 2, 4 of 255, BPDA-PGD through each defence, JPEG and 4-bit depth); exact Shapley values over five part groups (iris; sclera + caruncle; upper lid; brow; skin) with three ways of hiding a part (blur, mean colour, inpainting). Score: the margin of the true class. Brow present in 10 of 96 images: not interpreted. CIs: subject-cluster bootstrap; tests: Wilcoxon, Holm.
+
+**Gradient-masking check (`24`, 100 images per model): no flags for any model.** PGD succeeds on 100 % of images at 1/255 with 10, 50 and 200 steps and at every budget up to 255; attention-scaled and random-restart PGD also 100 %; no zero or non-finite gradients; attention never saturates. The three models are equally non-robust (100 % at one 8-bit level), and the attack numbers of all three are trustworthy.
+
+**Attention statistics on clean images:** `attn` concentrates its attention (largest cell weight 0.22 of 64 cells, normalised entropy 0.60); `attn_mask` spreads it over the eye (largest weight 0.046, entropy 0.81). PGD flattens the attention of `attn` (0.22 → 0.17) and leaves that of `attn_mask` unchanged.
+
+**Where each model's evidence lies on clean images** (median share of |phi|, blur hiding):
+
+| Part | `attn` | `attn_mask` | `baseline` |
+| --- | --- | --- | --- |
+| skin | 0.625 | 0.571 | 0.587 |
+| iris | 0.128 | 0.128 | 0.150 |
+| sclera + caruncle | 0.083 | 0.125 | 0.100 |
+| upper lid | 0.062 | 0.112 | 0.040 |
+| brow | 0.012 | 0.023 | 0.031 |
+
+Mask supervision moves about 0.05 of the evidence from skin to lid and sclera; skin still carries the majority in every model. (Medians; per-part CIs of the clean shares are in `phi_shift_all_models.csv`.)
+
+**Under attack, every part turns against the true identity.** The true-class score becomes negative, so part shares change sign. PGD at 1/255, blur, share minus the same-budget noise control: `attn` skin −1.07 [−1.12, −1.02], iris −0.37 [−0.42, −0.34], sclera −0.28 [−0.32, −0.25], lid −0.11; `attn_mask` skin −1.03, iris −0.36, sclera −0.27, lid −0.13; `baseline` skin −0.89 [−0.95, −0.82], iris −0.33 [−0.39, −0.28], sclera −0.25. Relative to their clean share, iris (about 2.9×) and sclera (about 3.4×) flip hardest. Iris, sclera and skin shifts are significant (Holm p < 0.05) under every hiding method; lid shifts mostly; brow never.
+
+**Faithfulness (deletion curves, clean images, blur; lower AUC = the score falls sooner when parts are removed in the method's order):**
+
+| Model | ASA | LayerCAM | Eigen-CAM | attention | random order |
+| --- | --- | --- | --- | --- | --- |
+| `baseline` | 0.117 | 0.183 | 0.177 | — | 0.379 |
+| `attn` | 0.065 | 0.335 | 0.083 | 0.277 | 0.366 |
+| `attn_mask` | 0.175 | 0.469 | 0.231 | **0.518** | 0.416 |
+
+ASA is the most faithful in every model (caveat: its deletion curve uses its own game, which favours it). **The mask-supervised attention map is less faithful than a random order** (0.518 vs 0.416; Holm p = 0.007): its part ranking disagrees with the Shapley values (rank agreement −0.40 [−0.40, −0.20]). Pulling attention onto the eye makes the attention map look anatomical, but the decision still rests mostly on skin: **plausible, not faithful**. For `attn`, the attention map agrees with ASA (+0.40) and beats the random order under mean and inpaint hiding.
+
+**Heatmaps disagree with what drives the score.** Jensen–Shannon divergence between maps (0 = same, 1 = disjoint), clean images: ASA vs KernelSHAP on the same parts 0.035–0.047; ASA vs LayerCAM 0.42–0.60; ASA vs Eigen-CAM 0.27–0.44. In the two attention models, LayerCAM and Eigen-CAM also disagree with each other (0.70–0.80; 0.05 for `baseline`): their layer sits before the attention pool, so they miss what the pool does.
+
+**Exact vs sampled Shapley.** KernelSHAP on the same parts with half the coalitions (16 of 32) costs 8 instead of 16 forward passes (0.12 s vs 0.13 s per image and condition) and is off by 46–59 % of the mean |phi| on clean images (relative MAE), with the wrong sign for 17–21 % of parts; LIME 60–64 % and 19–24 %. Pixel-patch KernelSHAP needs 500 passes (4.3 s, 33× slower) and is not closer. Exact attribution over anatomical parts costs about what an approximation costs.
+
+**Sensitivity to the hiding method.** Part rankings from blur and from mean / inpaint hiding agree only moderately (Spearman 0.40); mean and inpaint agree more (0.60–0.80, partly by construction). Conclusions above are those that hold under all three.
+
+**Defences do not restore the attribution.** Distance of the defended attribution from the defended clean one, minus the same for noise + defence: PGD 1/255 + JPEG +0.41 to +0.52 (all models), BPDA-PGD through JPEG +0.90 to +1.07; p < 1e-10 everywhere.
+
+**Verification (`baseline`, cosine with a clean template):** after PGD at 1/255 the genuine score falls from 0.96 to 0.20, the level of an impostor (0.195); impostor scores do not move. The untargeted attacks make a person look like a stranger; they do not make strangers match.
+
 
 ---
 
@@ -247,6 +285,7 @@ Same backbone, data, recipe and evaluation; only the head between the 8 × 8 × 
 | 30 Nov | Brow not interpreted | Present in 8–9 % of images; IoU 0.15 |
 | 1 Dec | Robustness and restoration claims only under adaptive attack | BPDA and transform-robust PGD break both defences at every budget |
 | 1 Dec | Region shifts reported per condition, with the area null and the noise control | The general claim holds in 7 of 12 conditions only |
+| 2 Dec | ASA part findings reported only where they hold under all three hiding methods; brow not interpreted | Blur vs mean / inpaint rankings agree only moderately (Spearman 0.40); brow in 10 of 96 images |
 | 1 Dec | Notebook 3 explains `attn_mask`, `attn`, `baseline`; `parts` and `attnet_gate` not trained | Time and GPU quota |
 
 ---
@@ -274,6 +313,7 @@ Same backbone, data, recipe and evaluation; only the head between the 8 × 8 × 
 | `attn_mask`, `attn` | notebook 2 (account A), 30 Nov – 1 Dec | ca7cae0 |
 | C2, C3, adaptive attacks, P1 / P3 of the base model, dataset check | notebook 4 (account A), 1 Dec, `results.zip` | dab100e |
 | `baseline`, `gap` | notebook 2 (account B), 1 Dec | ca7cae0 |
+| Gradient-masking check, ASA | notebook 3 (account A), 1–2 Dec | 3f9c8cb |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
@@ -281,7 +321,9 @@ Result files are kept in the Kaggle notebook outputs (private) and are not commi
 
 ## 8. Next steps (to 5 Dec)
 
-1. Run notebook 3 (account B, sharing account A's notebooks 1 and 2); add section 4.10 (gradient-masking verdicts, ASA per model).
-2. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
-3. Collect all outputs in one private results folder; one sentence per claim for the paper.
-4. Repo: commit notebooks 2–4, delete `src/generated_masks.zip` and the Phase 0 files, update AGENTS.md, make the repository private.
+Every planned experiment has run.
+
+1. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
+2. Collect all outputs (`results.zip` of notebook 4; the Output folders of notebooks 1–3) in one private results folder.
+3. Write one sentence per claim for the paper, from sections 4.2–4.9.
+4. Repo: commit notebooks 1–4 and this record, delete `src/generated_masks.zip` and the Phase 0 files, update AGENTS.md, make the repository private.

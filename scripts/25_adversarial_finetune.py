@@ -20,12 +20,20 @@ attention map of x_adv). For attn_mask the mask loss is computed on the ADVERSAR
 the anatomical supervision asks the attention to stay on the eye under attack.
 --clean-weight w > 0 trains on (1 - w) x adversarial + w x clean loss instead.
 
+--attack-steps K > 1 makes the training attack PGD with K steps (random start, step 2.5 eps / K, Madry et al.
+2018) instead of the single FGSM step: about (K + 1) / 2 times the cost of FGSM training, more reliable.
+
+--train-all-layers makes every layer trainable. The checkpoints of 03 train only the layers from
+fine_tune_at (100 of Xception's 132) on, as the base paper does; the first run of notebook 5 (2 Dec 2026) kept
+that, and neither model became robust (PGD accuracy 0 in all 8 epochs, FGSM accuracy 1-6 %): with the entry and
+middle flow frozen, the features where a small pixel perturbation takes hold cannot change.
+
 Fast adversarial training can overfit catastrophically: the model becomes robust to the
 single FGSM step it trains on but not to PGD. After every epoch a fixed validation subset
 (--val-images, the first images of the validation split in file order) is attacked with FGSM and
 with PGD (--val-pgd-steps steps, random start, margin loss, as whitebox.pgd) at the training
-budget, and the best checkpoint is the epoch with the highest PGD accuracy, so a collapse is
-never the saved model. The log keeps val_clean_acc (margin-free), val_fgsm_acc, val_pgd_acc and
+budget, and the best checkpoint is the epoch with the highest PGD accuracy (ties: highest FGSM accuracy,
+then highest clean accuracy), so a collapse is never the saved model. The log keeps val_clean_acc (margin-free), val_fgsm_acc, val_pgd_acc and
 co_gap = val_fgsm_acc - val_pgd_acc (a gap above 0.2 is reported as a likely collapse).
 
 The checkpoint is the plain inference model (dual input [image, label]; same layers and name
@@ -108,12 +116,13 @@ def margin_loss(logits, y):
 class AdvTrainer(tf.keras.Model):
     """Trains *net* (the inference model) on FGSM-random-start images; saves and restores *net*."""
 
-    def __init__(self, net, eps, alpha, clean_weight=0.0, mask_loss_weight=None, **kwargs):
+    def __init__(self, net, eps, alpha, clean_weight=0.0, mask_loss_weight=None, steps=1, **kwargs):
         super().__init__(name=f"{net.name}_adv_trainer", **kwargs)
         self.net = net
         self.arcface = find_arcface_layer(net)
         self.embed = tf.keras.Model(net.inputs[0], self.arcface.input[0], name=f"{net.name}_embed")
         self.eps, self.alpha, self.clean_weight = float(eps), float(alpha), float(clean_weight)
+        self.steps = int(steps)
         self.with_mask = mask_loss_weight is not None
         self.mask_loss_weight = float(mask_loss_weight or 0.0)
         if self.with_mask:
@@ -137,13 +146,16 @@ class AdvTrainer(tf.keras.Model):
         return self.arcface.s * tf.matmul(tf.nn.l2_normalize(e, axis=1), w)
 
     def attack(self, image, y):
+        """FGSM from a random start (steps = 1) or PGD with *steps* steps from a random start."""
         x = tf.clip_by_value(image + tf.random.uniform(tf.shape(image), -self.eps, self.eps), 0.0, 1.0)
-        with tf.GradientTape() as tape:
-            tape.watch(x)
-            loss = margin_loss(self.logits(x), y)
-        step = self.alpha * tf.sign(tape.gradient(loss, x))
-        x = image + tf.clip_by_value(x - image + step, -self.eps, self.eps)
-        return tf.stop_gradient(tf.clip_by_value(x, 0.0, 1.0))
+        for _ in range(self.steps):
+            with tf.GradientTape() as tape:
+                tape.watch(x)
+                loss = margin_loss(self.logits(x), y)
+            step = self.alpha * tf.sign(tape.gradient(loss, x))
+            x = image + tf.clip_by_value(x - image + step, -self.eps, self.eps)
+            x = tf.clip_by_value(x, 0.0, 1.0)
+        return tf.stop_gradient(x)
 
     def _forward(self, image, label, x, training):
         """(probs, ce, mask kl) of one batch of images *image*; x holds the mask targets and weights."""
@@ -204,13 +216,13 @@ class RobustValidation(Callback):
         super().__init__()
         self.net, self.images, self.labels = net, images, labels
         self.eps, self.pgd_steps, self.ckpt, self.state_path, self.bs = eps, pgd_steps, ckpt, state_path, batch_size
-        self.state = {"best": -1.0, "best_epoch": None, "epochs": {}}
+        self.state = {"best": -1.0, "best_key": [-1.0, -1.0, -1.0], "best_epoch": None, "epochs": {}}
         if os.path.exists(state_path):
             with open(state_path) as f:
                 self.state = json.load(f)
             if not os.path.exists(ckpt):
                 print(f"WARNING: {ckpt} not found: the next epoch writes a new best checkpoint")
-                self.state["best"] = -1.0
+                self.state["best"], self.state["best_key"] = -1.0, [-1.0, -1.0, -1.0]
             print(f"resumed: best val_pgd_acc {self.state['best']:.4f} at epoch {self.state['best_epoch']}")
         self.t0 = time.time()
 
@@ -238,9 +250,12 @@ class RobustValidation(Callback):
         if f - p > 0.2:
             print(f"WARNING: FGSM accuracy exceeds PGD accuracy by {f - p:.2f}: likely catastrophic overfitting; "
                   "the saved model stays the best epoch by PGD accuracy", flush=True)
-        if p > self.state["best"]:
+        if p == 0 and epoch >= 2:
+            print("WARNING: PGD accuracy is still 0 after 3 epochs: the model is not becoming robust", flush=True)
+        key = [p, f, clean]
+        if key > self.state.get("best_key", [self.state["best"], -1.0, -1.0]):
             save_inference_model(self.net, self.ckpt)
-            self.state.update(best=p, best_epoch=epoch + 1)
+            self.state.update(best=p, best_key=key, best_epoch=epoch + 1)
             print(f"best so far: saved {self.ckpt}", flush=True)
         self.state["epochs"][str(epoch)] = {"clean": clean, "fgsm": f, "pgd": p,
                                             "minutes": (time.time() - self.t0) / 60}
@@ -274,6 +289,10 @@ def main():
     ap.add_argument("--allow-missing-masks", action="store_true")
     ap.add_argument("--eps-levels", type=float, default=2.0, help="training budget in 8-bit levels (2 = 2/255)")
     ap.add_argument("--alpha-factor", type=float, default=1.25, help="FGSM step = factor x eps (Wong et al.: 1.25)")
+    ap.add_argument("--attack-steps", type=int, default=1,
+                    help="1: FGSM from a random start (fast adversarial training); K > 1: PGD with K steps")
+    ap.add_argument("--train-all-layers", action="store_true",
+                    help="make every layer trainable (03's checkpoints train only from fine_tune_at on)")
     ap.add_argument("--clean-weight", type=float, default=0.0, help="weight of the clean loss (0: adversarial only)")
     ap.add_argument("--epochs", type=int, default=8)
     ap.add_argument("--lr", type=float, default=5e-5)
@@ -350,9 +369,17 @@ def main():
           f"{test_gen.generator.samples}")
 
     eps = args.eps_levels / 255.0
-    trainer = AdvTrainer(net, eps, args.alpha_factor * eps, args.clean_weight, mask_weight)
+    if args.train_all_layers:
+        for layer in net.layers:
+            layer.trainable = True
+    n_train = sum(int(np.prod(v.shape)) for v in net.trainable_variables)
+    print(f"trainable parameters: {n_train:,} of {net.count_params():,}"
+          + (" (all layers)" if args.train_all_layers else " (as the starting checkpoint: from fine_tune_at on)"))
+    alpha = args.alpha_factor * eps if args.attack_steps == 1 else 2.5 * eps / args.attack_steps
+    trainer = AdvTrainer(net, eps, alpha, args.clean_weight, mask_weight, steps=args.attack_steps)
     trainer.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.lr))
-    print(f"fast adversarial training: eps {args.eps_levels:g}/255, alpha {args.alpha_factor:g} x eps, clean weight "
+    print(f"adversarial training ({'FGSM, random start' if args.attack_steps == 1 else f'PGD-{args.attack_steps}'}): "
+          f"eps {args.eps_levels:g}/255, step {alpha * 255:.3g}/255, clean weight "
           f"{args.clean_weight:g}, mask loss weight {mask_weight}, lr {args.lr:g} (x0.2 after epochs {args.lr_drops})")
 
     drops = [int(d) for d in args.lr_drops.split(",") if d.strip()]
@@ -376,8 +403,9 @@ def main():
     commit, dirty = T03.git_state()
     record = {"tag": args.tag, "finished": True, "git_commit": commit, "git_dirty": dirty, "argv": sys.argv,
               "args": vars(args), "arch": arch, "init_ckpt": args.init_ckpt,
-              "init_ckpt_sha256": T03.file_sha256(args.init_ckpt), "method": "fast adversarial training (FGSM, "
-              "random start, margin loss on margin-free logits)", "eps": eps, "alpha": args.alpha_factor * eps,
+              "init_ckpt_sha256": T03.file_sha256(args.init_ckpt), "method": ("FGSM, random start" if args.attack_steps == 1 else
+              f"PGD-{args.attack_steps}, random start") + ", margin loss on margin-free logits", "eps": eps, "alpha": alpha,
+              "attack_steps": args.attack_steps, "train_all_layers": args.train_all_layers,
               "mask_loss_weight": mask_weight, "epochs_run": int(len(log)), "best_epoch": robust.state["best_epoch"],
               "best_val_pgd_acc": robust.state["best"], "minutes_this_session": round(minutes, 1),
               "per_epoch": robust.state["epochs"], "checkpoint": ckpt,
