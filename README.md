@@ -72,10 +72,10 @@ ocular-adv-xai/
 - src/generated_masks.zip   legacy: 150 preliminary heuristic masks made before the PR #24 mask
   rewrite; no code uses it
 - scripts/       00-24, see below
-- notebooks/     next_run.ipynb (the next Kaggle session, end to end); baseline-run.ipynb
-  (training record); train_cross_session.ipynb (cross-session retraining, 2 seeds, and its evaluation);
-  train_anatomy.ipynb (the anatomy-guided models under the same protocol, their evaluation, the
-  gradient-masking check and ASA); cross_dataset_ubipr.ipynb (zero-shot UBIPr verification, both x1 protocols)
+- notebooks/     kaggle/: the Kaggle notebooks run for the study (mask preparation and validation, training
+  the anatomy-guided models, the paper model's attacks and XAI, ASA and the gradient-masking check; see
+  research_record.md for which notebook produced which result); baseline-run.ipynb (training record);
+  cross_dataset_ubipr.ipynb (zero-shot UBIPr verification, both x1 protocols)
 - docs/          mask_labelling.md (hand-labelling eye masks with local tools)
 - splits/        visob_test.csv, the pinned test list of the checkpoint
 - tests/         pytest suite (CPU, tiny ArcFace model)
@@ -131,18 +131,10 @@ PyTorch and torchvision are needed only to make the eye masks (17); Kaggle has t
 
 - **Tests (laptop, CPU, no data):** set `TF_USE_LEGACY_KERAS=1`, then run `python -m pytest tests -q`.
   The suite uses a tiny ArcFace model and synthetic images.
-- **Experiments (Kaggle):** open `notebooks/next_run.ipynb` in a private Kaggle notebook with GPU
-  T4 x2, Internet on, the secret `github_token`, and the inputs `mubashirulhassan00/visob-augmented-recent`
-  and `nandininautiyal/ocular-xception-arcface-full-baseline`. Run it once with `RUN_FULL = False`
-  (checks, smoke runs of every script, time estimates: about 1 h 15 min), then set `RUN_FULL = True`
-  and use Save Version > Save & Run All (about 4-5 h). It runs 01, 02, 04, 17, 15, 05, 14, 16 and 12
-  on both GPUs and the CPU at the same time, guards Kaggle's 12-hour limit, and ends with a checklist.
-  Download `results.zip` from the Output panel.
-- **Anatomy-guided models (Kaggle):** `notebooks/train_anatomy.ipynb`, run like the notebook above
-  (`RUN_FULL = False` first, then Save & Run All): eye masks (17, 21), `03 --arch ...` for every model,
-  04, 15, 24 on the mask models and the gap model, and then 22 + 23 on the best mask model and the
-  cross-session baseline. Resumable across sessions. A robustness difference between models counts only if
-  24 reports no masking flag for each of them.
+- **Experiments (Kaggle):** the notebooks in `notebooks/kaggle/`, each in a private Kaggle notebook with GPU
+  T4 x2, Internet on and the secret `github_token`; the first cell of each lists its inputs. They guard
+  Kaggle's 12-hour limit and resume when the previous version's output is attached. A robustness difference
+  between models counts only if 24 reports no masking flag for each of them.
 - **Single scripts:** the order is 01 -> 02 -> 04 (correct-image list) -> 05 / 14 / 15 / 16 / 17. Every
   TensorFlow script runs in its own process (`!python ...`); never import TensorFlow in a notebook cell.
   Start every long run with a 2-3 minute smoke run.
