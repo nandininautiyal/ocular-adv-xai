@@ -71,7 +71,7 @@ ocular-adv-xai/
 - src/eval/      verification and identification metrics (EER, TAR at FAR, rank-1, CIs)
 - src/generated_masks.zip   legacy: 150 preliminary heuristic masks made before the PR #24 mask
   rewrite; no code uses it
-- scripts/       00-24, see below
+- scripts/       00-25, see below
 - notebooks/     kaggle/: the Kaggle notebooks run for the study (mask preparation and validation, training
   the anatomy-guided models, the paper model's attacks and XAI, ASA and the gradient-masking check; see
   research_record.md for which notebook produced which result); baseline-run.ipynb (training record);
@@ -112,6 +112,7 @@ ocular-adv-xai/
 | 22_anatomical_shapley.py | Anatomical Shapley Attribution of clean, noisy, attacked and defended images, next to CAM and attention part masses, the parts model's exact receipt and KernelSHAP / LIME baselines; optionally verification pairs; run times and map agreement | Kaggle GPU |
 | 23_analyse_asa.py | statistics, tables, figures and report_asa.md from the rows of 22 | laptop |
 | 24_gradient_masking.py | gradient-masking check: PGD success against steps and budget, pgd vs aas_pgd vs random restarts, gradient and attention statistics, masking_flags | Kaggle GPU |
+| 25_adversarial_finetune.py | adversarial fine-tuning of a trained model (fast FGSM with random start, margin loss; for attn_mask the mask loss on the adversarial image); best epoch by PGD accuracy on a validation subset, resumable | Kaggle GPU |
 
 Each script's docstring gives its smoke-run and full-run commands.
 
