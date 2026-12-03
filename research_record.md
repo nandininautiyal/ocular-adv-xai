@@ -1,8 +1,8 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 2 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
+Last updated: 3 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
 
-**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision).
+**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision). On the defence side (3 Dec): adversarial fine-tuning of the attention model gave no robust model within our compute (section 4.10); an explanation-consistency detector built on ASA (explain the input and its JPEG copy, flag disagreement) is the best of six detectors on the attention model at 5 % false alarms, 19–39 points above Feature Squeezing, but not on the base paper's head, and, like every detector tested, it fails against attacks built through the squeezer (section 4.11).
 
 ---
 
@@ -10,17 +10,18 @@ Last updated: 2 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adv
 
 **Question.** When an ocular recognition model (Xception + ArcFace, as in the base paper) is attacked, which eye parts does its evidence move away from and towards, do defences restore that evidence and not only the label, and does guiding the model's attention to the eye anatomy change this?
 
-| # | Contribution | Status (1 Dec) | Evidence |
+| # | Contribution | Status (3 Dec) | Evidence |
 | --- | --- | --- | --- |
 | C1 | Corrected re-benchmark of the base paper's white-box attacks | **Holds** | 300-image ablation, 25 Oct (section 4.2) |
 | C2 | Explanation shift under attack, with validated masks and controls | **Holds, per condition**: attacks move maps more than noise in 42 of 42 groups, including failed attacks; successful attacks take iris mass from the true-class map | Notebook 4, 1 Dec (section 4.3) |
 | C3 | Do defences restore explanations | **Holds, reframed**: label restoration does not restore the explanation; both defences fall to adaptive attacks at every budget | Notebook 4, 1 Dec (sections 4.3, 4.4) |
-| C4 | Training-free attack detection from explanation consistency | **Dropped** 31 Oct | Explanations add nothing over prediction alone (AUROC 0.927 vs 0.925); already published for generic images |
+| C4 | Training-free attack detection from explanation consistency | **Revived 3 Dec, narrower**: with exact part attributions (ASA) and JPEG, the best detector on the attention model at 5 % false alarms (PGD 1/255: 74 % vs Feature Squeezing 55 %; difference +19 points, 95 % CI +12 to +27); AUROC still ties prediction-only detection at 1/255, as on 31 Oct; worse than Feature Squeezing on the base paper's head at 1/255; no detector survives attacks built through the squeezers | Pilot and notebook 7, 3 Dec (section 4.11) |
+| D1 | Adversarially fine-tuned (robust) attention model | **Not achieved** | Top layers only: no robustness; all layers: training collapsed; section 4.10 |
 | E1 | Validated anatomical eye masks for VISOB | **Done** | 60 hand labels, section 4.7 |
 | E2 | Anatomy-guided attention (mask-supervised attention, masks needed only in training) | **Done** (1 seed): pooling heads halve the base paper's open-set EER at 1/6.5 of its size; learned attention is best; mask supervision costs part of that gain | Section 4.8 |
 | E3 | Anatomical Shapley Attribution (ASA): exact Shapley values over eye-part groups, under attack and defence, with matched noise controls | **Done**: most faithful attribution in every model; shows attacks turn the eye parts against the true identity; shows the mask-supervised attention is plausible but not faithful | Notebook 3, 2 Dec (section 4.9) |
 
-Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection).
+Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection). For the detector (section 4.11): Feature Squeezing (Xu, Evans & Qi, NDSS 2018: prediction change under squeezers), ML-LOO (Yang et al., AAAI 2020: dispersion of feature attributions), Ko et al., AdvML 2021 (unsupervised detection from model explanations), PASA (Bhusal et al., 2024: sensitivity of prediction and attribution to noise), and Carlini & Wagner, AISec 2017 (detectors bypassed by adaptive attacks).
 
 ---
 
@@ -76,6 +77,10 @@ Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 - **1 Dec, notebook 2** (account B, `main` ca7cae0): **`baseline` and `gap` trained** under the same recipe (39 and 35 epochs, both stopped early; 350 and 317 min) and evaluated. A first attempt failed after 18 min (an older notebook copy required masks). Section 4.8.
 - **1 Dec, notebook 4** (formerly `next_run`, account A, `main` dab100e, 3.5 h): base paper's model with learned masks for all 13,868 test images; experiment v2 on the same 600 images as 25 and 27 Oct (89,382 rows, 165 min); adaptive attacks on 300 of them (86 min); verification P1 and P3; dataset check (72 min); analysis v2. Every step and every hard check passed. Results in sections 4.3–4.5.
 - **1–2 Dec, notebook 3** (account A, `main` 3f9c8cb, 7.9 h): gradient-masking check on `attn_mask`, `attn`, `baseline` (100 images each, no flags) and Anatomical Shapley Attribution on 96 common images (51 conditions per image, three hiding methods, KernelSHAP / LIME baselines, verification pairs), then analysis. Section 4.9.
+- **2 Dec, notebook 5, run 1** (account B, `main` 968967e, about 3 h): fast adversarial fine-tuning (FGSM with random start, 2/255, margin loss on margin-free logits, 8 epochs) of `attn` and `attn_mask` with the training checkpoints' frozen layers (the first 100 of Xception's 132). PGD accuracy 0 on the validation subset in all 8 epochs for both. Section 4.10.
+- **2–3 Dec, notebook 5, run 2** (account B, 4.9 h): every layer trained, `attn` only, two recipes (PGD-3 at 1/255; FGSM at 2/255), Adam 1e-4, 10 epochs. A first attempt stopped at once because the branch held an older copy of `25` (the notebook now writes its own copy). Clean validation accuracy fell to chance (0.2 %) in epoch 1 for both. A third recipe (batch norm frozen, 1e-5, stop after epoch 1 below 30 % clean accuracy) was prepared but not run: adversarial training was dropped (section 5).
+- **3 Dec, detector pilot** (CPU, notebook 3's ASA rows): explanation-consistency detection on 96 images; promising on standard attacks (PGD 1/255: 87 % at 5 % false alarms vs 45 % for label change), defeated by BPDA through JPEG. Section 4.11.
+- **3 Dec, notebook 7** (account A, scripts `26`, `27` carried in the notebook, about 4 h): detector on 300 images (one per subject) for `attn` and `baseline`; 5 attacks at 1, 2, 4/255; 6 detectors. Analysis rerun on CPU with random tie-breaking (section 5). Section 4.11.
 
 ---
 
@@ -267,6 +272,60 @@ ASA is the most faithful in every model (caveat: its deletion curve uses its own
 **Verification (`baseline`, cosine with a clean template):** after PGD at 1/255 the genuine score falls from 0.96 to 0.20, the level of an impostor (0.195); impostor scores do not move. The untargeted attacks make a person look like a stranger; they do not make strangers match.
 
 
+### 4.10 D1: adversarial fine-tuning of the attention model (notebook 5, 2–3 Dec)
+
+Script `25_adversarial_finetune.py`: start from the trained `attn` (or `attn_mask`), train on adversarial images made on the fly (margin loss on margin-free logits); after every epoch attack 512 validation images with FGSM and PGD-10 and keep the epoch with the best PGD accuracy.
+
+| Run | Trainable layers | Recipe | PGD acc. (val.) | Clean test acc. | P3 EER |
+| --- | --- | --- | --- | --- | --- |
+| `attn` (no adversarial training) | from layer 100 | – | 0 | 97.1 % | 5.0 % |
+| 1: `attn_at` | from layer 100 (as 03) | FGSM, random start, 2/255, Adam 5e-5, 8 epochs | 0 in all epochs (FGSM acc. 1–7 %) | 80.0 % | 17.5 % |
+| 1: `attn_mask_at` | from layer 100 | as above, mask loss on the attacked image | 0 in all epochs | 79.4 % | 31.4 % |
+| 2: `attn_rob1` | all, batch norm included | PGD-3, 1/255, Adam 1e-4, 10 epochs | ≤ 1 % (clean 0.2 %) | 0.5 % | 50 % |
+| 2: `attn_rob2` | all, batch norm included | FGSM, 2/255, Adam 1e-4, 10 epochs | ≤ 1 % (clean 0.2–1 %) | 0.6 % | 49 % |
+
+**Reading.** With the base paper's fine-tuning set-up (early layers frozen) adversarial training gives no robustness and costs 17 points of clean accuracy: the frozen entry and middle flow, where a small pixel change takes hold, cannot change. Training every layer destroyed the model in the first epoch, the known collapse of fine-tuning a Keras model whose batch-norm layers switch to batch statistics, at a learning rate (1e-4) too high for all 22 M weights. This is a configuration failure, not evidence about adversarial training, and is reported as such; a robust model was not obtained within the compute available (sections 5, 6).
+
+### 4.11 C4: explanation-consistency detection (pilot and notebook 7, 3 Dec)
+
+**Detector.** For an input x: predict its class c; explain c with ASA (exact Shapley values of iris, sclera + caruncle, lid, brow, skin; margin score; blur hiding); JPEG-compress x (quality 75), predict and explain again; score = L1 distance between the two part-share vectors. The true identity is never used and nothing is fitted to attacked images.
+
+**Set-up (notebook 7).** 300 test images (one per subject, correct for both models, with a pool mask) on `attn` and `baseline` (the base paper's head, cross-session). Benign probes: clean images and same-budget sign noise. Attacks at 1, 2, 4/255: PGD, attention-scaled PGD (`attn` only), BPDA-PGD through JPEG, BPDA-PGD through 4-bit depth, transform-robust PGD through both squeezers. Detectors: label change under JPEG; Feature Squeezing with JPEG (softmax L1) and with JPEG + bit depth (max); PASA-style noise sensitivity (prediction and ASA under Gaussian noise σ = 4/255); LayerCAM part-mass consistency; ASA consistency. Threshold at 5 % false alarms from half of the subjects' benign probes, applied to the other half (20 random halvings; realised held-out false-alarm rate 4.9–6.0 % for every detector); ties broken at random.
+
+**Detection rate at 5 % false alarms, `attn`:**
+
+| Attack | Level | Label change | Feature Squeezing | PASA-style | LayerCAM | **ASA** |
+| --- | --- | --- | --- | --- | --- | --- |
+| PGD | 1/255 | 41 % | 55 % | 32 % | 49 % | **74 %** |
+| PGD | 2/255 | 35 % | 42 % | 20 % | 44 % | **70 %** |
+| PGD | 4/255 | 6 % | 6 % | 2 % | 28 % | **29 %** |
+| attention-scaled PGD | 1/255 | 38 % | 50 % | 28 % | 51 % | **77 %** |
+| attention-scaled PGD | 2/255 | 23 % | 28 % | 19 % | 49 % | **67 %** |
+| attention-scaled PGD | 4/255 | 3 % | 4 % | 1 % | 23 % | **22 %** |
+
+ASA minus Feature Squeezing (paired subject bootstrap, 1,000 resamples): PGD +19 [+12, +27], +26 [+15, +34], +21 [+13, +31] points at 1, 2, 4/255; attention-scaled PGD +28 [+20, +35], +39 [+30, +47], +18 [+9, +28]. ASA minus LayerCAM: +25 [+16, +35] and +25 [+14, +37] for PGD at 1 and 2/255, no difference at 4/255.
+
+**`baseline` (the base paper's head), PGD:** ASA 40 %, 54 %, 34 % at 1, 2, 4/255; Feature Squeezing 59 %, 56 %, 27 %. ASA minus Feature Squeezing −20 [−32, −5], −3 [−14, +8], +7 [−3, +16].
+
+**AUROC** (all attacks pooled, `attn`, 1/255): ASA 0.785 [0.763, 0.807], Feature Squeezing 0.784 [0.757, 0.809]; PGD alone 0.931 vs 0.937. As on 31 Oct, ranking quality over all thresholds ties prediction-only detection at 1/255; ASA's advantage is at the low false-alarm operating point and at larger budgets (all attacks, 4/255: 0.674 vs 0.621).
+
+**Adaptive attacks (`attn`, detection rate at 5 % false alarms):**
+
+| Attack | Level | ASA (JPEG) | ASA (JPEG + bit) | Feature Squeezing (JPEG + bit) | PASA-style |
+| --- | --- | --- | --- | --- | --- |
+| BPDA through JPEG | 1/255 | 7 % | 13 % | 32 % | 25 % |
+| BPDA through JPEG | 4/255 | 3 % | 2 % | 1 % | 1 % |
+| through both squeezers | 1/255 | 21 % | 10 % | 49 % | 24 % |
+| through both squeezers | 4/255 | 6 % | 2 % | 10 % | 1 % |
+
+An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezing's higher rates at 1/255 come from images the attack did not get through bit depth (46 % of "both" images at 1/255 still change label under bit depth); at 4/255, where the attack gets through both squeezers, every detector is at or near the false-alarm rate. Bit-depth explanations are noisy: combining them with JPEG (max) is weaker than JPEG alone on standard attacks.
+
+**Reading.**
+1. Exact part attributions make a better attack detector than the prediction or a gradient heatmap on the attention model: 19–39 points over Feature Squeezing and 17–26 over LayerCAM at 1–2/255, at the same false-alarm rate. Faithfulness of the explanation (section 4.9) carries over to its use in a defence.
+2. The gain depends on the model: on the base paper's head (Flatten + 1024-unit dense layer) Feature Squeezing is better at 1/255 and equal at 2/255.
+3. The detector is not robust: an attacker who builds the attack through the squeezer defeats it, as for every detector tested here and as Carlini & Wagner (2017) found for detectors in general. Claimed: the best detector of standard attacks on the attention model; not claimed: a defence against adaptive attacks.
+4. The pilot (96 images) overstated the margin over Feature Squeezing at 1/255 (87 % vs a label-change baseline); the 300-image run with the softmax baseline is the result to report.
+
 ---
 
 ## 5. Decisions and deviations
@@ -287,6 +346,11 @@ ASA is the most faithful in every model (caveat: its deletion curve uses its own
 | 1 Dec | Region shifts reported per condition, with the area null and the noise control | The general claim holds in 7 of 12 conditions only |
 | 2 Dec | ASA part findings reported only where they hold under all three hiding methods; brow not interpreted | Blur vs mean / inpaint rankings agree only moderately (Spearman 0.40); brow in 10 of 96 images |
 | 1 Dec | Notebook 3 explains `attn_mask`, `attn`, `baseline`; `parts` and `attnet_gate` not trained | Time and GPU quota |
+| 2 Dec | Defence model by adversarial fine-tuning of `attn` (`25`) | Supervisor asked for an architectural change or a defence model; notebook 3 showed no model is robust |
+| 3 Dec | Adversarial training dropped after two runs; third recipe (batch norm frozen, 1e-5) not run | Run 1 no robustness, run 2 collapse; deadline 5 Dec; GPU better spent on the detector |
+| 3 Dec | C4 revived as the defence contribution, built on ASA and tested against Feature Squeezing, PASA-style and adaptive attacks | It turns C3 (labels restored, explanations not) into a defence; uses notebook 3's data for a pilot at no GPU cost |
+| 3 Dec | Main detector comparison with JPEG only; JPEG + bit kept for adaptive attacks | Bit-depth explanations noisy; their max with JPEG is weaker than JPEG alone |
+| 3 Dec | Random tie-breaking at the 5 % false-alarm threshold | Feature Squeezing's score saturates at 2.0 for 6 % of benign probes of `baseline`; a strict threshold reported 0 % detection at 0 % false alarms |
 
 ---
 
@@ -297,6 +361,8 @@ ASA is the most faithful in every model (caveat: its deletion curve uses its own
 - **Single-dataset** results; the UBIPr cross-dataset protocol is built but not run.
 - **Data licence:** the Kaggle copy's licence fields conflict; the official route (signed VISOB Data Sharing Agreement through the supervisor) has not been taken. Needed before journal submission.
 - **Privacy:** the repository could be cloned without credentials on 30 Nov and contains `src/generated_masks.zip` (masks derived from VISOB images); the checkpoint dataset and one notebook were public on 18 Nov. All must be private.
+- **No robust model.** Adversarial training was tried twice without success (section 4.10); the only defence result is a detector, and it is not robust to adaptive attacks (section 4.11). An attack that also keeps the explanation still was not tested.
+- **Detector on two models, one seed, one squeezer setting** (JPEG quality 75, 4-bit depth, 10-step attacks); the PASA-style baseline uses ASA in place of PASA's integrated gradients.
 - 8 × 8 explanation maps are coarse (one cell ≈ 32 px); ASA uses pixel-level part hiding to compensate.
 
 ---
@@ -314,6 +380,9 @@ ASA is the most faithful in every model (caveat: its deletion curve uses its own
 | C2, C3, adaptive attacks, P1 / P3 of the base model, dataset check | notebook 4 (account A), 1 Dec, `results.zip` | dab100e |
 | `baseline`, `gap` | notebook 2 (account B), 1 Dec | ca7cae0 |
 | Gradient-masking check, ASA | notebook 3 (account A), 1–2 Dec | 3f9c8cb |
+| Adversarial fine-tuning, runs 1 and 2 | notebook 5 (account B), 2–3 Dec | 968967e + `25` carried in the notebook |
+| Detector pilot | CPU, notebook 3's `rows_asa_*.csv`, 3 Dec | `pilot.py` |
+| Detector | notebook 7 (account A), 3 Dec; analysis rerun on CPU from `probes_*.csv` | 968967e + `26`, `27` carried in the notebook |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
@@ -321,9 +390,9 @@ Result files are kept in the Kaggle notebook outputs (private) and are not commi
 
 ## 8. Next steps (to 5 Dec)
 
-Every planned experiment has run.
+Every experiment has run; nothing else needs a GPU.
 
-1. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
-2. Collect all outputs (`results.zip` of notebook 4; the Output folders of notebooks 1–3) in one private results folder.
-3. Write one sentence per claim for the paper, from sections 4.2–4.9.
-4. Repo: commit notebooks 1–4 and this record, delete `src/generated_masks.zip` and the Phase 0 files, update AGENTS.md, make the repository private.
+1. Commit `25`, `26`, `27` (with the tie-breaking fix), notebooks 1–7 and this record; delete `src/generated_masks.zip` and the Phase 0 files; update AGENTS.md; make the repository private.
+2. Collect all outputs (notebook 4's `results.zip`; the Output folders of notebooks 1–3, 5 and 7; `detection.csv`, `tpr_differences.csv`) in one private results folder.
+3. Write one sentence per claim for the paper, from sections 4.2–4.11.
+4. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
