@@ -1,42 +1,58 @@
-﻿# Ocular Adversarial Robustness x Explainable AI (ocular-adv-xai)
+﻿# Explaining attacks and defences in ocular recognition (ocular-adv-xai)
 
-A B.Tech research project investigating adversarial robustness and explainability
-in ocular biometric recognition systems, building on ABRobOcular
-(Krishnamurthy and Rattani, 2025).
+A B.Tech research project by Nandini Nautiyal, Deepanshu Sain and Aindrila Kundu, building on
+ABRobOcular (Krishnamurthy and Rattani, 2025): what adversarial attacks and defences do to the
+explanations of an ocular recognition model, and what anatomy-aware explanation adds.
 
-## Problem statement
+## What this project found
 
-Ocular (periocular) recognition models can be fooled by small adversarial
-perturbations, and defences such as JPEG compression are usually judged only by
-whether the predicted identity comes back. This project asks what the attacks do
-to the model's explanations, and whether a defence restores the reasons for a
-decision, not just the label:
+Ocular (periocular) recognition models can be fooled by small adversarial perturbations, and
+defences such as JPEG compression are usually judged only by whether the predicted identity comes
+back. This project asks what attacks and defences do to the model's **explanation**: which eye parts
+(iris, sclera, lid, skin) the decision rests on, before and after.
 
-1. How do the LayerCAM and Eigen-CAM heatmaps of an Xception + ArcFace ocular
-   recognition model change under corrected white-box attacks (FGSM, BIM, PGD,
-   MIM, CW) and the base paper's black-box attacks (patch occlusion, monocle
-   blending), compared with noise of the same size?
-2. Where on the eye does the evidence for the true identity go, and where does
-   the evidence for the attacker's identity sit? This is measured with
-   anatomical eye masks and against an area-share baseline.
-3. When JPEG or bit-depth reduction restores the label, does it also restore
-   the explanation, compared with the same defence applied to a noisy image?
-   And does the defence still work against adaptive attacks that know it is there?
+Main results (details, numbers and caveats in `research_record.md`):
 
-Along the way the project corrects flaws in the base paper's released attack
-code. It evaluates recognition with verification metrics (EER, TAR at a fixed
-FAR) on a cross-session and an open-set protocol, because the base paper's
-random split puts near-identical video frames in both train and test.
-Training-free attack detection from heatmap consistency was explored and
-dropped: it is already published for generic images, and here it added nothing
-over prediction-based detection. AGENTS.md has the current status and the open
-decisions.
+1. **The base paper's benchmark is too optimistic.** Its released attack code under-reports success
+   (BIM 74 % corrected vs 8 % released, MIM 71 % vs 30 %), and its random split leaks: 99.2 % of test
+   images share a recording session with training images; the Kaggle VISOB copy holds synthetic frames.
+2. **Attacks move the explanation, even when they fail.** Heatmaps move more than under same-budget
+   noise in 42 of 42 conditions; the true-class evidence leaves the iris for the skin.
+3. **Defences restore the label, not the explanation**, shown with heatmaps and with Shapley values;
+   adaptive attacks (BPDA, transform-robust PGD) defeat both JPEG and bit-depth reduction.
+4. **Validated eye-part masks** for VISOB (iris IoU 0.953, sclera 0.874 against 60 hand labels).
+5. **Attention pooling halves the error on unseen people.** Replacing the paper's Flatten + Dense head
+   (155 M parameters) with attention pooling (24 M) lowers the open-set EER from 12.6 % to 5.0 %.
+   It does not make the model more robust.
+6. **Anatomical Shapley Attribution (ASA)**, exact Shapley values over five eye parts, is the most
+   faithful explanation tested, at the cost of sampling methods. It shows that attention trained to look
+   at the eye is plausible but not faithful (less faithful than a random order).
+7. **Defence side.** Adversarial fine-tuning gave no robust model within the compute available. An
+   explanation-consistency detector (explain the input and its JPEG copy, flag disagreement) is the best
+   of six detectors on the attention model (74 % of PGD attacks at 5 % false alarms, vs 55 % for Feature
+   Squeezing), but like every detector tested it fails against attacks built to pass it.
 
-Pipeline: for each correctly classified test image we (1) get the clean
-prediction and explanation maps, (2) attack the image and recompute them,
-(3) apply a defence and recompute them, and (4) compare the maps with each
-other and with control maps (noise of the same budget, the defended clean
-image, the defended noisy image), over the whole map and per eye region.
+All new models are trained and evaluated on a leak-free protocol: cross-session (train on enrollment,
+test on verification images), synthetic frames left out, verification on 283 unseen subjects (EER,
+TAR at a fixed FAR). One training seed per model.
+
+## Notebooks and what they produced
+
+The study ran as Kaggle notebooks in `notebooks/kaggle/` (2 x T4, 12-hour sessions, resumable).
+Section numbers refer to `research_record.md`.
+
+| Notebook | What it does | Results |
+|---|---|---|
+| `prepare-masks-and-timing.ipynb` | cross-session split and open-set list; eye masks for all 44,886 split images; explanation pool; timing | 4.6 |
+| `validate-masks.ipynb` | scores the learned masks against the 60 hand labels (CPU) | 4.7 |
+| `train anatomy models attention run.ipynb` | trains and evaluates `attn` and `attn_mask` | 4.8 |
+| `train anatomy models baseline run.ipynb` | trains and evaluates `baseline` (the paper's head) and `gap` | 4.8 |
+| `paper-model-attacks-and-xai.ipynb` | base paper's model: corrected attacks, heatmaps, defences, adaptive attacks, verification, dataset audit | 4.1-4.5 |
+| `explain-and-attack.ipynb` | gradient-masking check and ASA on `attn_mask`, `attn`, `baseline` | 4.9 |
+| adversarial training (not yet committed) | adversarial fine-tuning of `attn` and `attn_mask` (script 25) | 4.10 |
+| `explanation-detector.ipynb` | explanation-consistency detector vs Feature Squeezing, PASA-style and LayerCAM, with adaptive attacks | 4.11 |
+| `baseline-run.ipynb` | training record of the base paper's model (October) | 4.1 |
+| `cross_dataset_ubipr.ipynb` | zero-shot UBIPr verification; built, not run | - |
 
 ## Repository structure
 
@@ -65,24 +81,22 @@ ocular-adv-xai/
   Anatomical Shapley Attribution, exact Shapley values over eye-part groups (shapley.py); KernelSHAP and
   LIME on the same parts and on patches, and the agreement of attribution maps (part_baselines.py)
 - src/compare/   heatmap divergence metrics; region mass, area, enrichment and entropy per eye region
-- src/detect/    consistency-based attack detection (kept for reference)
+- src/detect/    heatmap-consistency detection from October (superseded by scripts 26 and 27)
 - src/analysis/  statistics (subject-cluster bootstrap, Wilcoxon, Holm, permutation tests) and
   the area-baseline null
 - src/eval/      verification and identification metrics (EER, TAR at FAR, rank-1, CIs)
 - src/generated_masks.zip   legacy: 150 preliminary heuristic masks made before the PR #24 mask
   rewrite; no code uses it
 - scripts/       00-27, see below
-- notebooks/     kaggle/: the Kaggle notebooks run for the study (mask preparation and validation, training
-  the anatomy-guided models, the paper model's attacks and XAI, ASA and the gradient-masking check,
-  adversarial fine-tuning, and the explanation-consistency detector; see
-  research_record.md for which notebook produced which result); baseline-run.ipynb (training record);
-  cross_dataset_ubipr.ipynb (zero-shot UBIPr verification, both x1 protocols)
+- notebooks/     kaggle/: the Kaggle notebooks run for the study (table above); baseline-run.ipynb
+  (training record of the base paper's model); cross_dataset_ubipr.ipynb (zero-shot UBIPr, not run)
 - docs/          mask_labelling.md (hand-labelling eye masks with local tools)
 - splits/        visob_test.csv, the pinned test list of the checkpoint
 - tests/         pytest suite (CPU, tiny ArcFace model)
 - configs/       experiment configs
 - data/          gitignored
 - requirements.txt
+- research_record.md   research log: every run, result, decision and limitation
 - README.md
 
 ### Scripts
@@ -100,7 +114,7 @@ ocular-adv-xai/
 | 08_check_attacks.py | attack success against epsilon on the real checkpoint | Kaggle GPU |
 | 09_heatmap_demo.py | clean, attacked and defended heatmaps of a few images | Kaggle GPU |
 | 10_check_masks.py | QC overlays of the heuristic masks | Kaggle |
-| 11_run_detection.py | consistency-based attack detection (reference; not a contribution) | Kaggle GPU |
+| 11_run_detection.py | heatmap-consistency detection from October (superseded by 26 and 27) | Kaggle GPU |
 | 12_analyse.py | statistics, tables, figures, report.md and report_v2.md from the CSVs of 05 and 11 | laptop |
 | 13_attack_ablation.py | vendored to standard attacks, fixing one flaw at a time | Kaggle GPU |
 | 14_adaptive_attacks.py | non-adaptive PGD vs BPDA-PGD vs transform-robust PGD through JPEG and bit depth (optionally aas_pgd) | Kaggle GPU |
@@ -142,8 +156,10 @@ PyTorch and torchvision are needed only to make the eye masks (17); Kaggle has t
 - **Single scripts:** the order is 01 -> 02 -> 04 (correct-image list) -> 05 / 14 / 15 / 16 / 17. Every
   TensorFlow script runs in its own process (`!python ...`); never import TensorFlow in a notebook cell.
   Start every long run with a 2-3 minute smoke run.
-- **Analysis (laptop, no model):** `python scripts/12_analyse.py --experiment-rows rows_<tag>.csv --out-dir analysis_<tag>`;
-  add `--areas` with 16's per-image area CSV for runs whose rows have no area columns.
+- **Analysis (laptop, no model):** each GPU script writes rows CSVs that a CPU script turns into tables
+  and figures: 05 -> 12 (`python scripts/12_analyse.py --experiment-rows rows_<tag>.csv --out-dir analysis_<tag>`;
+  add `--areas` with 16's per-image area CSV for runs whose rows have no area columns), 22 -> 23 (ASA),
+  26 -> 27 (detector; `--probes probes_<model>.csv` reruns the analysis from an earlier run's output).
 - **Eye-mask validation:** label the exported images with a local tool and score them with
   `scripts/18_validate_masks.py`; see docs/mask_labelling.md.
 
@@ -163,10 +179,29 @@ files are gitignored; the checkpoint is 1.7 GB). The current pipeline uses VISOB
 
 ## Where results live
 
-- The Kaggle notebook outputs (each session's `results.zip`).
-- Deepanshu's laptop, `D:\TempCLG\results`: the 27 Oct run (rows, summaries, image list, examples),
-  its analyses (`analysis_full/`, `analysis_v2/`) and a copy of Nandini's 25 Oct run (`nandini_oct25/`).
-- Never in the repo (result files were removed in PR #13) and never on a public page.
+Results, checkpoints and images are never committed to this repository and never put on a public page.
+Every number in `research_record.md` comes from the files below.
+
+**Final runs (30 Nov - 3 Dec 2026):** Nandini's laptop, `C:\Users\nauti\Desktop\BTP\results\`,
+one folder per notebook, each holding that notebook's Kaggle Output (checkpoints left on Kaggle):
+
+| Folder | Notebook | Key files |
+|---|---|---|
+| `01_prepare_masks/` | prepare-masks-and-timing | `splits/`, `eye_masks/mask_qc_*.png`, `mask_summary_*.json` |
+| `01b_validate_masks/` | validate-masks | `mask_validation/`, `eye_masks/mask_qc_hand60.png` |
+| `02_attention_models/` | train anatomy models attention run | `logs/03_*.log`, `eval_clean/`, `verification/` |
+| `02_baseline_gap_models/` | train anatomy models baseline run | `logs/03_*.log`, `eval_clean/`, `verification/` |
+| `03_explain_and_attack/` | explain-and-attack | `asa/rows_asa_*.csv`, `analysis_asa/<model>/` (report_asa.md, figures), `masking/` |
+| `04_paper_model/` | paper-model-attacks-and-xai | `results.zip` (rows, analysis_v2 figures, adaptive attacks, verification, dataset check) |
+| `05_adversarial_training/` | adversarial training | `summary_adversarial_training.csv`, `trained_models/log_*.csv`, `run_*.json` |
+| `07_detector/` | explanation-detector | `detector/rows_det_*.csv`, `analysis_detector/` (`report_detector.md`, `detection.csv`, `tpr_differences.csv` after the tie-breaking rerun) |
+
+Trained checkpoints (`.keras`) stay in the Kaggle notebook outputs of accounts A and B, shared between
+the team's accounts only.
+
+**Earlier runs (October, superseded except the attack ablation):** Deepanshu's laptop,
+`D:\TempCLG\results`: the 27 Oct run (rows, summaries, image list, examples), its analyses
+(`analysis_full/`, `analysis_v2/`) and a copy of Nandini's 25 Oct run (`nandini_oct25/`).
 
 ## Contribution workflow
 
