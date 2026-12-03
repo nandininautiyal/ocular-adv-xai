@@ -386,3 +386,13 @@ An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezi
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
+---
+
+## 8. Next steps (to 5 Dec)
+
+Every experiment has run; nothing else needs a GPU.
+
+1. Commit `25`, `26`, `27` (with the tie-breaking fix), notebooks 1–7 and this record; delete `src/generated_masks.zip` and the Phase 0 files; update AGENTS.md; make the repository private.
+2. Collect all outputs (notebook 4's `results.zip`; the Output folders of notebooks 1–3, 5 and 7; `detection.csv`, `tpr_differences.csv`) in one private results folder.
+3. Write one sentence per claim for the paper, from sections 4.2–4.11.
+4. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.

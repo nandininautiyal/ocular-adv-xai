@@ -28,6 +28,15 @@ fine_tune_at (100 of Xception's 132) on, as the base paper does; the first run o
 that, and neither model became robust (PGD accuracy 0 in all 8 epochs, FGSM accuracy 1-6 %): with the entry and
 middle flow frozen, the features where a small pixel perturbation takes hold cannot change.
 
+--keep-bn-frozen (with --train-all-layers) leaves every BatchNormalization layer untrainable, so it keeps using its
+stored statistics (Keras runs an untrainable BatchNormalization layer in inference mode) while the convolutions
+learn. The second run of notebook 5 (3 Dec 2026) trained every layer including batch norm at learning rate 1e-4:
+clean validation accuracy fell to chance (0.2 %) in the first epoch for both recipes, the known collapse of
+fine-tuning a Keras model with its batch-norm layers switched to batch statistics.
+
+--abort-clean-below a: if clean validation accuracy after epoch 1 is below a, training stops there (the run is
+recorded as finished with aborted = true), so a collapse costs one epoch instead of a session.
+
 Fast adversarial training can overfit catastrophically: the model becomes robust to the
 single FGSM step it trains on but not to PGD. After every epoch a fixed validation subset
 (--val-images, the first images of the validation split in file order) is attacked with FGSM and
@@ -212,8 +221,9 @@ class RobustValidation(Callback):
     """After every epoch: clean / FGSM / PGD accuracy on a fixed validation subset; saves the best epoch
     by PGD accuracy (atomically) and keeps the best value in *state_path* for a resumed run."""
 
-    def __init__(self, net, images, labels, eps, pgd_steps, ckpt, state_path, batch_size=32):
+    def __init__(self, net, images, labels, eps, pgd_steps, ckpt, state_path, batch_size=32, abort_below=0.0):
         super().__init__()
+        self.abort_below, self.aborted = abort_below, False
         self.net, self.images, self.labels = net, images, labels
         self.eps, self.pgd_steps, self.ckpt, self.state_path, self.bs = eps, pgd_steps, ckpt, state_path, batch_size
         self.state = {"best": -1.0, "best_key": [-1.0, -1.0, -1.0], "best_epoch": None, "epochs": {}}
@@ -252,6 +262,11 @@ class RobustValidation(Callback):
                   "the saved model stays the best epoch by PGD accuracy", flush=True)
         if p == 0 and epoch >= 2:
             print("WARNING: PGD accuracy is still 0 after 3 epochs: the model is not becoming robust", flush=True)
+        if epoch == 0 and clean < self.abort_below:
+            print(f"ABORT: clean validation accuracy {clean:.4f} after epoch 1 is below {self.abort_below}: the training "
+                  "has destroyed the model; stopping here", flush=True)
+            self.aborted = True
+            self.model.stop_training = True
         key = [p, f, clean]
         if key > self.state.get("best_key", [self.state["best"], -1.0, -1.0]):
             save_inference_model(self.net, self.ckpt)
@@ -293,6 +308,10 @@ def main():
                     help="1: FGSM from a random start (fast adversarial training); K > 1: PGD with K steps")
     ap.add_argument("--train-all-layers", action="store_true",
                     help="make every layer trainable (03's checkpoints train only from fine_tune_at on)")
+    ap.add_argument("--keep-bn-frozen", action="store_true",
+                    help="with --train-all-layers: BatchNormalization layers stay untrainable (inference mode)")
+    ap.add_argument("--abort-clean-below", type=float, default=0.0,
+                    help="stop after epoch 1 if clean validation accuracy is below this")
     ap.add_argument("--clean-weight", type=float, default=0.0, help="weight of the clean loss (0: adversarial only)")
     ap.add_argument("--epochs", type=int, default=8)
     ap.add_argument("--lr", type=float, default=5e-5)
@@ -371,10 +390,11 @@ def main():
     eps = args.eps_levels / 255.0
     if args.train_all_layers:
         for layer in net.layers:
-            layer.trainable = True
+            layer.trainable = not (args.keep_bn_frozen and isinstance(layer, tf.keras.layers.BatchNormalization))
     n_train = sum(int(np.prod(v.shape)) for v in net.trainable_variables)
     print(f"trainable parameters: {n_train:,} of {net.count_params():,}"
-          + (" (all layers)" if args.train_all_layers else " (as the starting checkpoint: from fine_tune_at on)"))
+          + ((" (all layers but batch norm)" if args.keep_bn_frozen else " (all layers)") if args.train_all_layers
+             else " (as the starting checkpoint: from fine_tune_at on)"))
     alpha = args.alpha_factor * eps if args.attack_steps == 1 else 2.5 * eps / args.attack_steps
     trainer = AdvTrainer(net, eps, alpha, args.clean_weight, mask_weight, steps=args.attack_steps)
     trainer.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.lr))
@@ -388,7 +408,8 @@ def main():
     resumed = args.resume and T03.backup_exists(backup_dir)
     if not resumed and os.path.exists(state_path):
         os.remove(state_path)
-    robust = RobustValidation(net, val_x, val_y, eps, args.val_pgd_steps, ckpt, state_path, batch_size=bs)
+    robust = RobustValidation(net, val_x, val_y, eps, args.val_pgd_steps, ckpt, state_path, batch_size=bs,
+                              abort_below=args.abort_clean_below)
     callbacks = [schedule, robust, CSVLogger(log_path, append=resumed)]
     if args.resume:
         callbacks.append(BackupAndRestore(backup_dir, delete_checkpoint=False))
@@ -406,6 +427,7 @@ def main():
               "init_ckpt_sha256": T03.file_sha256(args.init_ckpt), "method": ("FGSM, random start" if args.attack_steps == 1 else
               f"PGD-{args.attack_steps}, random start") + ", margin loss on margin-free logits", "eps": eps, "alpha": alpha,
               "attack_steps": args.attack_steps, "train_all_layers": args.train_all_layers,
+              "keep_bn_frozen": args.keep_bn_frozen, "aborted": robust.aborted, "clean_weight": args.clean_weight,
               "mask_loss_weight": mask_weight, "epochs_run": int(len(log)), "best_epoch": robust.state["best_epoch"],
               "best_val_pgd_acc": robust.state["best"], "minutes_this_session": round(minutes, 1),
               "per_epoch": robust.state["epochs"], "checkpoint": ckpt,

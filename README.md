@@ -71,9 +71,10 @@ ocular-adv-xai/
 - src/eval/      verification and identification metrics (EER, TAR at FAR, rank-1, CIs)
 - src/generated_masks.zip   legacy: 150 preliminary heuristic masks made before the PR #24 mask
   rewrite; no code uses it
-- scripts/       00-25, see below
+- scripts/       00-27, see below
 - notebooks/     kaggle/: the Kaggle notebooks run for the study (mask preparation and validation, training
-  the anatomy-guided models, the paper model's attacks and XAI, ASA and the gradient-masking check; see
+  the anatomy-guided models, the paper model's attacks and XAI, ASA and the gradient-masking check,
+  adversarial fine-tuning, and the explanation-consistency detector; see
   research_record.md for which notebook produced which result); baseline-run.ipynb (training record);
   cross_dataset_ubipr.ipynb (zero-shot UBIPr verification, both x1 protocols)
 - docs/          mask_labelling.md (hand-labelling eye masks with local tools)
@@ -112,7 +113,9 @@ ocular-adv-xai/
 | 22_anatomical_shapley.py | Anatomical Shapley Attribution of clean, noisy, attacked and defended images, next to CAM and attention part masses, the parts model's exact receipt and KernelSHAP / LIME baselines; optionally verification pairs; run times and map agreement | Kaggle GPU |
 | 23_analyse_asa.py | statistics, tables, figures and report_asa.md from the rows of 22 | laptop |
 | 24_gradient_masking.py | gradient-masking check: PGD success against steps and budget, pgd vs aas_pgd vs random restarts, gradient and attention statistics, masking_flags | Kaggle GPU |
-| 25_adversarial_finetune.py | adversarial fine-tuning of a trained model (fast FGSM with random start, margin loss; for attn_mask the mask loss on the adversarial image); best epoch by PGD accuracy on a validation subset, resumable | Kaggle GPU |
+| 25_adversarial_finetune.py | adversarial fine-tuning of a trained model (FGSM with random start or PGD-K, margin loss; optionally every layer, batch norm frozen; for attn_mask the mask loss on the adversarial image); best epoch by PGD accuracy on a validation subset, resumable | Kaggle GPU |
+| 26_explanation_detector.py | explanation-consistency detection as deployed: for clean, noisy and attacked images (PGD, aas_pgd, BPDA through JPEG or bit depth, transform-robust PGD through both), the label, softmax, ASA and LayerCAM part shares of the input and of its JPEG, bit-depth and Gaussian-noise copies, for the predicted class only | Kaggle GPU |
+| 27_analyse_detector.py | detection tables from the rows of 26: label change, Feature Squeezing, PASA-style noise sensitivity, LayerCAM and ASA consistency; AUROC with subject-bootstrap intervals and detection rate at 5 % false alarms (held-out subjects, random tie-breaking) | laptop |
 
 Each script's docstring gives its smoke-run and full-run commands.
 
