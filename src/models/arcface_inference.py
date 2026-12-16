@@ -35,7 +35,7 @@ from src.models.recognition_model import ArcFace
 
 def load_checkpoint(path):
     """Load a trained ``.keras`` / ``.h5`` checkpoint: the vendored ArcFace layer plus the layers of
-    the anatomy-guided heads (src/models/anatomy_model.CUSTOM_OBJECTS), so every arch loads."""
+    the anatomy-guided heads and the phase 2 ViTs (src/models/anatomy_model.CUSTOM_OBJECTS), so every arch loads."""
     from src.models.anatomy_model import CUSTOM_OBJECTS
     return tf.keras.models.load_model(path, custom_objects=CUSTOM_OBJECTS)
 
@@ -64,6 +64,8 @@ def find_feature_layer(model):
     names = [layer.name for layer in model.layers]
     if "block14_sepconv2_act" in names:
         return "block14_sepconv2_act"
+    if "vit_token_grid" in names:              # phase 2 ViTs: patch tokens after the final LayerNorm, 16 x 16
+        return "vit_token_grid"
 
     last = None
     for layer in model.layers:

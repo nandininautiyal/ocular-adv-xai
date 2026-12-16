@@ -1,0 +1,246 @@
+"""Phase 2 ViTs (src/models/vit.py, src/models/vit_convert.py, scripts/28, 03 --arch vit_*): the port is exact,
+the models keep the pipeline's contract, and 03 trains, records and reloads them. CPU, tiny preset."""
+import copy
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+import tensorflow as tf
+import yaml
+
+from conftest import REPO, make_images
+from src.models import anatomy_model as am
+from src.models import vit
+from src.models.arcface_inference import find_feature_layer, get_margin_free, load_checkpoint
+from test_anatomy_model import _train, split_tree, train_script  # noqa: F401  (split_tree is a fixture)
+
+N_CLASSES = 3
+HAVE_TORCH = all(__import__("importlib").util.find_spec(m) is not None for m in ("torch", "timm"))
+
+
+def vit_cfg(preset="vit_tiny_test", freeze_blocks=1, **training):
+    with open(os.path.join(REPO, "configs", "vit_robust.yml")) as f:
+        cfg = yaml.safe_load(f)
+    cfg["model"].update({"dense_units": 16, "n_classes": N_CLASSES})
+    cfg["anatomy"]["hidden"] = 8
+    cfg["vit"].update({"preset": preset, "freeze_blocks": freeze_blocks})
+    cfg["training"].update({"learning_rate": 1e-3, **training})
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def models():
+    tf.keras.utils.set_random_seed(0)
+    return {arch: am.build_anatomy_model(vit_cfg(), arch) for arch in vit.VIT_ARCHS}
+
+
+@pytest.fixture(scope="module")
+def x():
+    return make_images(4)
+
+
+@pytest.fixture(scope="module")
+def tiny_weights(tmp_path_factory):
+    """Random torch reference of vit_tiny_test exported by script 28 (export step only, torch process)."""
+    if not HAVE_TORCH:
+        pytest.skip("torch / timm not installed")
+    out = tmp_path_factory.mktemp("vitw")
+    subprocess.run([sys.executable, os.path.join(REPO, "scripts", "28_convert_vit_weights.py"), "--source",
+                    "random:vit_tiny_test", "--name", "tiny", "--step", "export", "--out-dir", str(out)],
+                   check=True, capture_output=True)
+    return out
+
+
+# ------------------------------------------------------------------ the models keep the contract
+
+def test_vit_archs_build_run_and_keep_the_contract(models, x):
+    for arch, model in models.items():
+        assert model.name == f"anatomy_{arch}" and am.model_arch(model) == arch
+        assert len(model.inputs) == 2 and tuple(model.inputs[0].shape[1:]) == (256, 256, 3)
+        probs = model.predict_on_batch([x, np.zeros((len(x), N_CLASSES), np.float32)])
+        assert probs.shape == (4, N_CLASSES)
+        np.testing.assert_allclose(probs.sum(1), 1.0, rtol=1e-5)
+        assert find_feature_layer(model) == vit.TOKEN_GRID_LAYER and am.feature_grid(model) == (16, 16)
+        features, logits = get_margin_free(model, find_feature_layer(model))(x)
+        assert features.shape == (4, 16, 16, 32) and logits.shape == (4, N_CLASSES)
+        assert np.isfinite(logits.numpy()).all() and np.abs(logits.numpy()).max() <= 64.0 + 1e-4
+    assert am.attention_maps(models["vit_attn"], x).shape == (4, 16, 16, 1)
+    with pytest.raises(ValueError):
+        am.attention_maps(models["vit_cls"], x)
+
+
+def test_save_and_reload_give_identical_outputs(models, x, tmp_path):
+    for arch, model in models.items():
+        path = tmp_path / f"{arch}.keras"
+        model.save(path)
+        again = load_checkpoint(str(path))
+        assert am.model_arch(again) == arch
+        np.testing.assert_allclose(get_margin_free(again)(x).numpy(), get_margin_free(model)(x).numpy(), atol=1e-5)
+
+
+def test_freezing_follows_freeze_blocks(models):
+    model = models["vit_cls"]                            # tiny: 2 blocks, freeze_blocks 1
+    trainable = {layer.name: layer.trainable for layer in model.layers}
+    assert not trainable["vit_block_0"] and trainable["vit_block_1"]
+    assert not any(v for k, v in trainable.items() if k.startswith(("vit_stem_", "vit_normalize")))
+    assert not trainable["vit_embed"]
+    assert trainable["vit_norm"] and trainable["head_dense"] and trainable["arcface"]
+    frozen = am.build_anatomy_model(vit_cfg(freeze_blocks=2), "vit_cls")
+    assert not frozen.get_layer("vit_block_1").trainable
+    with pytest.raises(ValueError):
+        vit.vit_settings(vit_cfg(freeze_blocks=3))
+
+
+def test_real_presets_need_weights():
+    cfg = vit_cfg(preset="vit_s_convstem")
+    with pytest.raises(ValueError, match="no ViT weights"):
+        am.build_anatomy_model(cfg, "vit_cls")
+    with pytest.raises(ValueError, match="unknown vit preset"):
+        vit.vit_settings(vit_cfg(preset="vit_huge"))
+
+
+def test_vit_configs_are_the_anatomy_recipe_plus_the_vit_section():
+    with open(os.path.join(REPO, "configs", "anatomy.yml")) as f:
+        anatomy = yaml.safe_load(f)
+    for name, preset in (("vit_robust", "vit_s_convstem"), ("vit_clean", "vit_s_patch")):
+        with open(os.path.join(REPO, "configs", f"{name}.yml")) as f:
+            cfg = yaml.safe_load(f)
+        assert cfg.pop("vit") == {"preset": preset, "weights": None, "freeze_blocks": 9, "allow_random_init": False}
+        assert cfg == anatomy
+
+
+# ------------------------------------------------------------------ the port is exact
+
+def test_conv_stem_pads_like_torch():
+    """A stride-2 3 x 3 convolution must see one zero pixel on EVERY side (Keras 'same' pads bottom/right only)."""
+    model = vit.build_vit_classifier("vit_tiny_test", n_classes=2)
+    pad = model.get_layer("vit_stem_pad0")
+    out = pad(np.ones((1, 224, 224, 3), np.float32)).numpy()
+    assert out.shape == (1, 226, 226, 3) and out[0, 0].sum() == 0 and out[0, -1].sum() == 0
+    assert model.get_layer("vit_stem_conv0").padding == "valid"
+
+
+def test_weights_match_the_torch_reference(tiny_weights):
+    """Same logits as the torch model (timm ViT + RobustBench's ConvBlock) on the parity images: the whole port."""
+    with np.load(tiny_weights / "parity_tiny.npz") as z:
+        images, want = z["images"], z["logits"]
+    model = vit.build_vit_classifier("vit_tiny_test", n_classes=want.shape[1])
+    report = vit.load_vit_weights(model, tiny_weights / "vit_tiny.npz")
+    assert report["keys_ignored"] == [] and report["keys_used"] == report["keys_in_file"]
+    np.testing.assert_allclose(model(images).numpy(), want, atol=1e-5)
+
+
+def test_script_28_parity_step_passes_and_records(tiny_weights):
+    run = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "28_convert_vit_weights.py"), "--source",
+                          "random:vit_tiny_test", "--name", "tiny", "--step", "parity", "--out-dir", str(tiny_weights)],
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    meta = json.loads((tiny_weights / "vit_tiny.json").read_text())
+    assert meta["parity"]["passed"] and meta["parity"]["top1_agreement"] == 1.0
+    assert meta["sha256"] == hashlib.sha256((tiny_weights / "vit_tiny.npz").read_bytes()).hexdigest()
+    assert meta["parity"]["backbone_256"]["grid_shape"] == [2, 16, 16, 32]
+
+
+def test_recognition_model_loads_the_weights_at_256(tiny_weights):
+    cfg = vit_cfg()
+    cfg["vit"]["weights"] = str(tiny_weights / "vit_tiny.npz")
+    model = am.build_anatomy_model(cfg, "vit_attn")
+    with np.load(tiny_weights / "vit_tiny.npz") as z:
+        state = {k: z[k] for k in z.files}
+    np.testing.assert_array_equal(model.get_layer("vit_stem_conv0").get_weights()[0],
+                                  np.transpose(state["patch_embed.proj.stem.0.weight"], (2, 3, 1, 0)))
+    cls_token, pos = model.get_layer("vit_embed").get_weights()
+    np.testing.assert_array_equal(cls_token, state["cls_token"])
+    assert pos.shape == (1, 257, 32)                                 # 14 x 14 resized to 16 x 16
+    np.testing.assert_array_equal(pos[:, 0], state["pos_embed"][:, 0])
+    np.testing.assert_array_equal(model.get_layer("vit_block_1").fc2.get_weights()[0], state["blocks.1.mlp.fc2.weight"].T)
+
+
+def test_loader_is_strict(tiny_weights):
+    with np.load(tiny_weights / "vit_tiny.npz") as z:
+        state = {k: z[k] for k in z.files}
+    model = vit.build_vit_classifier("vit_tiny_test", n_classes=state["head.bias"].shape[0])
+    missing = {k: v for k, v in state.items() if k != "blocks.0.attn.qkv.bias"}
+    with pytest.raises(KeyError, match="blocks.0.attn.qkv.bias"):
+        vit.load_vit_weights(model, missing)
+    with pytest.raises(ValueError, match="not used"):
+        vit.load_vit_weights(model, {**state, "dist_token": np.zeros((1, 1, 32), np.float32)})
+    wrong = copy.deepcopy(state)
+    wrong["norm.weight"] = np.ones(31, np.float32)
+    with pytest.raises(ValueError, match="shape"):
+        vit.load_vit_weights(model, wrong)
+
+
+def test_resize_pos_embed_keeps_the_class_token_and_constant_fields():
+    pos = np.concatenate([np.full((1, 1, 4), 7.0), np.full((1, 196, 4), 0.25)], axis=1).astype(np.float32)
+    out = vit.resize_pos_embed(pos, (16, 16))
+    assert out.shape == (1, 257, 4) and (out[:, 0] == 7).all()
+    np.testing.assert_allclose(out[:, 1:], 0.25, atol=1e-5)
+    assert vit.resize_pos_embed(pos, (14, 14)) is not None and vit.resize_pos_embed(pos, (14, 14)).shape == pos.shape
+
+
+def test_attention_weights_and_rollout(models, x):
+    w = vit.attention_weights(models["vit_cls"], x[:2])
+    assert w.shape == (2, 2, 2, 257, 257)
+    np.testing.assert_allclose(w.sum(-1), 1.0, atol=1e-5)
+    roll = vit.attention_rollout(w)
+    assert roll.shape == (2, 256) and (roll >= 0).all()
+    np.testing.assert_allclose(roll.sum(1), 1.0, atol=1e-6)
+    uniform = np.full((1, 1, 1, 5, 5), 0.2)
+    np.testing.assert_allclose(vit.attention_rollout(uniform), 0.25, atol=1e-6)
+
+
+# ------------------------------------------------------------------ 03 trains them
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_03_trains_a_vit_and_records_the_weights(split_tree, tmp_path, monkeypatch, tiny_weights, arch):  # noqa: F811
+    tree, _, _ = split_tree
+    cfg_path = tmp_path / "vit_tiny.yml"
+    cfg_path.write_text(yaml.safe_dump(vit_cfg(epochs=2), sort_keys=False))
+    weights = tiny_weights / "vit_tiny.npz"
+    out = tmp_path / "models"
+    run = _train(monkeypatch, tree, out, "--cfg", cfg_path, "--arch", arch, "--backbone-weights", weights)
+    assert run["arch"] == arch and run["epochs_run"] == 2
+    assert run["cfg"]["vit"]["preset"] == "vit_tiny_test" and run["cfg"]["vit"]["freeze_blocks"] == 1
+    assert run["cfg"]["vit"]["weights_sha256"] == hashlib.sha256(weights.read_bytes()).hexdigest()
+    model = load_checkpoint(str(out / "Xception_ArcFace_t.keras"))
+    assert am.model_arch(model) == arch
+    with np.load(weights) as z:                          # the frozen block kept the pretrained weights
+        np.testing.assert_array_equal(model.get_layer("vit_block_0").qkv.get_weights()[0],
+                                      z["blocks.0.attn.qkv.weight"].T)
+    results = json.loads((out / "results_t.json").read_text())
+    assert 0 <= results["test_acc_margin_free"] <= 1
+
+
+def test_03_refuses_backbone_weights_for_other_archs(split_tree, tmp_path, monkeypatch):  # noqa: F811
+    tree, _, cfg_path = split_tree
+    with pytest.raises(SystemExit):
+        _train(monkeypatch, tree, tmp_path / "m", "--cfg", cfg_path, "--arch", "gap", "--backbone-weights", "w.npz")
+
+
+# ------------------------------------------------------------------ the rest of the pipeline runs on them
+
+def test_cam_layer_gets_gradients_in_both_heads(models, x):
+    from src.xai.attribution import layercam
+    for arch, model in models.items():
+        net = get_margin_free(model, vit.TOKEN_GRID_LAYER)
+        with tf.GradientTape() as tape:
+            features, logits = net(x[:2])
+            score = tf.reduce_sum(logits[:, 0])
+        grad = tape.gradient(score, features)
+        assert grad is not None and float(tf.reduce_max(tf.abs(grad))) > 0, arch
+        maps = layercam(model, x[:2], class_idx=0, target_layer=vit.TOKEN_GRID_LAYER, size=None)
+        assert maps.shape[-2:] == (16, 16) and np.isfinite(maps).all()
+
+
+def test_pgd_runs_on_a_vit_within_the_budget(models, x):
+    from src.attacks.whitebox import pgd
+    model = models["vit_attn"]
+    eps = 4 / 255
+    adv = pgd(x[:2], model, eps, steps=3)
+    assert adv.shape == x[:2].shape and np.abs(adv - x[:2]).max() <= eps + 1e-6
+    assert adv.min() >= 0 and adv.max() <= 1

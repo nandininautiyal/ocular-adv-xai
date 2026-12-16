@@ -29,3 +29,6 @@ datasets==2.19.1
 # Preinstalled on Kaggle. Checked locally with torch 2.1.0 and torchvision 0.16.0;
 # torch >= 1.13 is needed for torch.load(weights_only=True).
 #   pip install torch==2.1.0 torchvision==0.16.0
+
+# Phase 2 ViT weights (scripts/28 only, Kaggle): timm (preinstalled on Kaggle) and RobustBench
+#   pip install git+https://github.com/RobustBench/robustbench.git

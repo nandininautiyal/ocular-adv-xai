@@ -144,6 +144,7 @@ from tensorflow.keras.preprocessing.image import ImageDataGenerator
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, REPO)
 from src.data.masked_generator import MODES, MaskedDataGen, MaskTable, MissingMasksError  # noqa: E402
+from src.models.vit import VIT_ARCHS, vit_settings  # noqa: E402
 from src.models.anatomy_model import (ARCHS, CUSTOM_OBJECTS, MASK_ARCHS, MASK_LOSS_ARCHS,  # noqa: E402
                                       anatomy_settings, build_anatomy_model, feature_grid, make_trainer)
 from src.models.recognition_model import ArcFace, CustomDataGen, build_model, load_cfg  # noqa: E402,F401
@@ -615,13 +616,17 @@ def main():
                     help="also write Xception_ArcFace_<tag>.weights.h5 (best weights, no optimizer state)")
     ap.add_argument("--arch", choices=ARCHS, default="baseline",
                     help="baseline (the vendored model, default), gap, attn, attn_mask, parts or attnet_gate "
-                         "(src/models/anatomy_model.py); the checkpoint keeps the name Xception_ArcFace_<tag>.keras "
+                         "(src/models/anatomy_model.py), or the phase 2 ViTs vit_cls / vit_attn "
+                         "(src/models/vit.py, --cfg configs/vit_robust.yml); the checkpoint keeps the name Xception_ArcFace_<tag>.keras "
                          "and run_<tag>.json records the arch, so put the arch in --tag")
     ap.add_argument("--masks", default=None,
                     help="masks64_<tag>.npz from 21_make_train_masks.py (or a 256 masks_<tag>.npz from 17) covering "
                          "the train, validation and test images; needed by attn_mask, parts and attnet_gate")
     ap.add_argument("--mask-loss-weight", type=float, default=None,
                     help="lambda of the mask loss (attn_mask, parts); default anatomy.mask_loss_weight of --cfg")
+    ap.add_argument("--backbone-weights", default=None,
+                    help="phase 2 ViTs (--arch vit_cls / vit_attn): the .npz of scripts/28_convert_vit_weights.py "
+                         "(sets vit.weights of --cfg; its sha256 goes into run_<tag>.json)")
     ap.add_argument("--allow-missing-masks", action="store_true",
                     help="train on images without a mask with mask-loss weight 0 (attnet_gate: region 0) "
                          "instead of stopping")
@@ -647,6 +652,15 @@ def main():
 
     cfg = load_cfg(args.cfg)
     cfg["model"]["n_classes"] = args.n_classes
+    if args.backbone_weights and args.arch not in VIT_ARCHS:
+        ap.error(f"--backbone-weights is used only by --arch {', '.join(VIT_ARCHS)}")
+    if args.arch in VIT_ARCHS:                    # the effective ViT settings go into the run record's cfg
+        cfg["vit"] = vit_settings(cfg)[0]
+        if args.backbone_weights:
+            cfg["vit"]["weights"] = os.path.abspath(args.backbone_weights)
+        if cfg["vit"].get("weights"):
+            cfg["vit"]["weights_sha256"] = file_sha256(cfg["vit"]["weights"])
+        print("ViT settings:", cfg["vit"])
     if args.epochs:
         cfg["training"]["epochs"] = args.epochs
     if args.batch_size:
