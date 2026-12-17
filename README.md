@@ -54,6 +54,7 @@ Section numbers refer to `research_record.md`.
 | `baseline-run.ipynb` | training record of the base paper's model (October) | 4.1 |
 | `cross_dataset_ubipr.ipynb` | zero-shot UBIPr verification; built, not run | - |
 | `phase2-vit-weights-and-training.ipynb` | phase 2: converts the robust and clean ViT-S (28), then trains `vit_cls` on each (03 --arch vit_cls) and evaluates them (04, 15); smoke run first | phase 2 |
+| `phase2-robustness-and-explanations.ipynb` | phase 2: gradient-masking check (24) on both ViTs, transfer matrix (29) over robust ViT, clean ViT and `attn`, ASA (22, 23) on all three | phase 2 |
 
 ## Repository structure
 
@@ -132,6 +133,7 @@ ocular-adv-xai/
 | 26_explanation_detector.py | explanation-consistency detection as deployed: for clean, noisy and attacked images (PGD, aas_pgd, BPDA through JPEG or bit depth, transform-robust PGD through both), the label, softmax, ASA and LayerCAM part shares of the input and of its JPEG, bit-depth and Gaussian-noise copies, for the predicted class only | Kaggle GPU |
 | 27_analyse_detector.py | detection tables from the rows of 26: label change, Feature Squeezing, PASA-style noise sensitivity, LayerCAM and ASA consistency; AUROC with subject-bootstrap intervals and detection rate at 5 % false alarms (held-out subjects, random tie-breaking) | laptop |
 | 28_convert_vit_weights.py | phase 2: downloads the robust ViT-S + ConvStem (RobustBench Singh2023) and the clean DeiT-S (timm), converts them to the tf-keras ViT of `src/models/vit.py` and checks logit parity with the originals (must print PARITY PASSED) | Kaggle CPU |
+| 29_transfer_attacks.py | phase 2: PGD and MIM crafted on each model and shown to every model (images correct for all of them), with and without JPEG; source x target matrix of success rates, white-box on the diagonal | Kaggle GPU |
 
 Each script's docstring gives its smoke-run and full-run commands.
 

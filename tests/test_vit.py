@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 import tensorflow as tf
 import yaml
@@ -244,3 +245,137 @@ def test_pgd_runs_on_a_vit_within_the_budget(models, x):
     adv = pgd(x[:2], model, eps, steps=3)
     assert adv.shape == x[:2].shape and np.abs(adv - x[:2]).max() <= eps + 1e-6
     assert adv.min() >= 0 and adv.max() <= 1
+
+
+# ------------------------------------------------------------------ 24 and 22 (-> 23) run on the ViTs
+
+from test_masking import SMALL, _write_images, masking_script  # noqa: E402,F401  (masking_script is a fixture)
+from test_anatomical_shapley import analyse, common, inputs, script  # noqa: E402,F401  (fixtures)
+
+
+def _perturbed(arch, seed=5, n_classes=N_CLASSES):
+    """A tiny ViT with a non-trivial head (random weights moved), so attacks and Shapley values are not degenerate."""
+    tf.keras.utils.set_random_seed(seed)
+    cfg = vit_cfg()
+    cfg["model"]["n_classes"] = n_classes
+    model = am.build_anatomy_model(cfg, arch)
+    rng = np.random.default_rng(seed)
+    model.set_weights([w + rng.normal(0, 0.3, w.shape).astype(np.float32) for w in model.get_weights()])
+    return model
+
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_24_gradient_masking_runs_on_a_vit(masking_script, tmp_path, arch):  # noqa: F811
+    net = _perturbed(arch)
+    clean = (np.round(make_images(N_CLASSES, seed=1) * 255.0) / 255.0).astype(np.float32)
+    from src.models.arcface_inference import predict_logits
+    truth = predict_logits(net, clean).argmax(1)
+    ckpt = tmp_path / f"{arch}.keras"
+    net.save(ckpt)
+    correct = _write_images(tmp_path, clean[:3], truth[:3])
+    out = tmp_path / "out"
+    masking_script.main(["--ckpt", str(ckpt), "--correct-csv", str(correct), "--out-dir", str(out),
+                         "--max-images", "3", "--per-class", "3", "--tag", arch] + SMALL)
+    rows = pd.read_csv(out / f"rows_masking_{arch}.csv")
+    summary = json.loads((out / f"summary_masking_{arch}.json").read_text())
+    attacked = rows[rows.test != "gradient"]
+    assert (attacked.pert_linf_levels <= attacked.budget_levels).all()
+    assert (attacked.success == (attacked.pred != attacked.true_idx)).all()
+    assert rows[rows.test == "gradient"].grad_l2.notna().all()
+    assert summary["arch"] == arch and summary["has_attention"] == (arch == "vit_attn")
+    assert isinstance(summary["masking_flags"], list)
+    if arch == "vit_attn":                                   # 256 tokens: weights in [1/256, 1]
+        g = rows[rows.test == "gradient"]
+        assert g.attn_max_weight.between(1 / 256 - 1e-6, 1).all()
+
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_22_asa_and_23_run_on_a_vit(script, analyse, inputs, tmp_path, arch):  # noqa: F811
+    ckpt = tmp_path / f"{arch}.keras"
+    _perturbed(arch, n_classes=int(inputs["frame"].true_idx.max()) + 1).save(ckpt)
+    out = tmp_path / "out"
+    args = common(inputs, out)
+    args[1] = str(ckpt)
+    script.main(args + ["--max-images", "2", "--levels", "2", "--attacks", "fgsm,pgd,bpda_pgd", "--defences", "jpeg",
+                        "--steps", "2", "--baselines", "mean", "--cams", "layercam", "--tag", arch])
+    rows = pd.read_csv(out / f"rows_asa_{arch}.csv")
+    summary = json.loads((out / f"summary_asa_{arch}.json").read_text())
+    assert len(rows) and rows.filter(like="phi_").notna().all().all()
+    assert summary["anatomy"]["arch"] == arch
+    checks = analyse.check_rows(rows, summary)
+    assert checks
+
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_14_adaptive_attacks_run_on_a_vit(tmp_path, arch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("adaptive_14", os.path.join(REPO, "scripts", "14_adaptive_attacks.py"))
+    script14 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script14)
+    net = _perturbed(arch)
+    clean = (np.round(make_images(N_CLASSES, seed=1) * 255.0) / 255.0).astype(np.float32)
+    from src.models.arcface_inference import predict_logits
+    truth = predict_logits(net, clean).argmax(1)
+    ckpt = tmp_path / f"{arch}.keras"
+    net.save(ckpt)
+    correct = _write_images(tmp_path, clean[:2], truth[:2])
+    out = tmp_path / "out"
+    script14.main(["--ckpt", str(ckpt), "--correct-csv", str(correct), "--out-dir", str(out), "--epsilons", "0.0078431",
+                   "--batch-size", "2", "--max-images", "2", "--steps", "2", "--xai", "layercam", "--tag", arch])
+    table = pd.read_csv(out / f"rows_adaptive_{arch}.csv")
+    n = table.image_id.nunique()                       # one image per predicted class (--per-class 1)
+    assert n >= 1 and len(table) == n * 3 * 2          # 3 attacks x 2 defences per image
+    assert (table.pert_linf_levels <= 2).all() and table.layercam_vs_defended_clean_spearman.notna().any()
+
+
+# ------------------------------------------------------------------ 29: transfer attacks
+
+def _script29():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("transfer_29", os.path.join(REPO, "scripts", "29_transfer_attacks.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_29_transfer_matrix(tmp_path):
+    """29: images correct for every model, a source x target matrix, white-box on the diagonal, budgets kept.
+
+    Two random tiny ViTs rarely agree on labels, so the two "models" are one perturbed vit_cls saved twice
+    (a and b): every transfer then equals the white-box attack, which the test checks."""
+    from src.models.arcface_inference import predict_logits
+    net = _perturbed("vit_cls")
+    clean = (np.round(make_images(N_CLASSES, seed=1) * 255.0) / 255.0).astype(np.float32)
+    truth = predict_logits(net, clean).argmax(1)
+    ckpts = {"a": tmp_path / "a.keras", "b": tmp_path / "b.keras"}
+    for p in ckpts.values():
+        net.save(p)
+    path = _write_images(tmp_path, clean, truth)
+    out = tmp_path / "transfer"
+    s29 = _script29()
+    s29.main(["--models", ",".join(f"{a}={p}" for a, p in ckpts.items()),
+              "--correct-csvs", ",".join(f"{a}={path}" for a in ckpts), "--per-class", "5",
+              "--epsilons", "0.0078431,0.0313725", "--steps", "2", "--batch-size", "2", "--out-dir", str(out),
+              "--tag", "t"])
+    rows = pd.read_csv(out / "rows_transfer_t.csv")
+    n = rows.image_id.nunique()
+    assert n == len(clean) and len(rows) == n * 2 * 2 * 2 * 2 * 2   # images x sources x attacks x budgets x defences x targets
+    assert (rows.white_box == (rows.source == rows.target)).all()
+    assert (rows.pert_linf_levels <= rows.budget_levels + 1e-3).all()
+    wide = rows.pivot_table(index=["image_id", "source", "attack", "budget_levels", "defence"], columns="target",
+                            values="success")
+    assert (wide["a"] == wide["b"]).all()                     # identical models: transfer = white-box
+    matrix = pd.read_csv(out / "matrix_transfer_t.csv")
+    assert len(matrix) == 2 * 2 * 2 * 2 * 2 and matrix.success_rate.between(0, 1).all()
+    summary = json.loads((out / "summary_transfer_t.json").read_text())
+    assert set(summary["models"]) == {"a", "b"} and summary["budget_levels"] == [2, 8]
+
+    other_dir = tmp_path / "other"                            # the same images under other class indexes: refused
+    other_dir.mkdir()
+    other = _write_images(other_dir, clean, (truth + 1) % N_CLASSES)
+    shifted = pd.read_csv(other).assign(relpath=pd.read_csv(path).relpath)
+    shifted.to_csv(other, index=False)
+    with pytest.raises(SystemExit, match="true_idx"):
+        s29.main(["--models", f"a={ckpts['a']},b={ckpts['b']}", "--correct-csvs", f"a={path},b={other}"])
+    with pytest.raises(SystemExit):
+        s29.main(["--models", f"a={ckpts['a']}", "--correct-csvs", f"a={path}"])
