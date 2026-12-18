@@ -47,7 +47,8 @@ Tables (CSV in --out-dir):
                           inpaint game's empty coalition is the mean-colour image, so mean and
                           inpaint share v_empty in every row and part of their agreement is
                           built in (the report says so)
-  faithfulness.csv        LayerCAM, Eigen-CAM, attention and the parts receipt against ASA, on
+  faithfulness.csv        LayerCAM, Eigen-CAM, attention, the parts receipt and DeepLIFT (22 --deeplift; with
+                          its median summation-to-delta gap, dl_rel_gap_median) against ASA, on
                           clean and attacked images: rank agreement with phi (median, CI; phi is
                           oriented as the ASA deletion order orients it, i.e. sign-flipped where
                           v_full < v_empty, so a source that ranks the parts in that order
@@ -107,7 +108,7 @@ RECEIPT_TOLERANCE = 1e-3       # receipt_sum (and KernelSHAP's sum) vs v_full: t
 MIN_N = 10                     # fewer finite pairs: estimates only, no CI and no p-value
 VARIANT = ["condition", "attack", "adapted_to", "eps", "defence"]
 MEASURES = ("phi", "share")
-CAM_SOURCES = ("layercam", "eigencam", "attention", "receipt")
+CAM_SOURCES = ("layercam", "eigencam", "attention", "receipt", "deeplift")
 CONTROL = {"attack": "noise", "attack+defence": "noise+defence"}
 RATE_SECTIONS = {"clean": "clean_flip_rate", "noise": "noise_control_flip_rate",
                  "defence_on_clean": "defence_on_clean_flip_rate", "noise+defence": "noise_defence_flip_rate",
@@ -516,6 +517,8 @@ def faithfulness(r, n_boot):
                 est, lo, hi = _median_ci(rho, subjects, n_boot)
                 row.update({"n_rank_finite": int(np.isfinite(rho).sum()), "rank_agreement_median": est,
                             "rank_ci_low": lo, "rank_ci_high": hi})
+            if source == "deeplift" and "dl_rel_gap" in g:            # summation-to-delta gap, next to it
+                row["dl_rel_gap_median"] = float(np.nanmedian(g.dl_rel_gap)) if g.dl_rel_gap.notna().any() else np.nan
             auc = g[f"del_auc_{source}"].to_numpy(np.float64)
             est, lo, hi = _median_ci(auc, subjects, n_boot)
             row.update({"deletion_auc_median": est, "auc_ci_low": lo, "auc_ci_high": hi})

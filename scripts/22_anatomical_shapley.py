@@ -159,6 +159,13 @@ Columns of rows_asa_<tag>.csv (one row per image x condition x baseline x target
   int_<g>__<h>         Shapley interaction index of the pair (g, h)
   value_<k>            the coalition values (k = bitmask of kept groups, bit p = group p)
   mass_<src>_<g>       part masses of src = layercam, eigencam, attention
+  mass_deeplift_<g>    (--deeplift) DeepLIFT-Rescale contributions summed over group g, reference = ASA's
+                       empty-coalition image of the row's baseline, oriented like phi (src/xai/shapley.
+                       oriented_phi), so 23 compares them with phi as it compares the CAM masses;
+                       dl_rest the sum outside the groups, dl_total the sum over all pixels, dl_delta
+                       score(x) - score(reference) with the best other class fixed at x, dl_gap
+                       dl_total - dl_delta (summation-to-delta; 0 only where every nonlinearity has a
+                       DeepLIFT rule), dl_rel_gap |dl_gap| / |dl_delta|
   receipt_<g>          the parts model's receipt (units of --score; NaN for a group the
                        model has no part for)
   receipt_sum          sum of the receipt over all of the model's parts (= v_full); the masses and the
@@ -168,7 +175,7 @@ Columns of rows_asa_<tag>.csv (one row per image x condition x baseline x target
                        hidden; lower = it gets there sooner) when the present groups are hidden
                        in the order of src = asa (this row's phi, largest share of
                        v_full - v_empty first; it is computed on the same game, which favours
-                       it), layercam, eigencam, attention, receipt (highest first), or random
+                       it), layercam, eigencam, attention, receipt, deeplift (highest first), or random
                        (one seeded permutation per image, the same in every condition)
   n_forward            coalition images of this image and condition that went through the
                        model for ASA (all baselines)
@@ -261,6 +268,7 @@ from src.attacks.whitebox import fgsm, pgd  # noqa: E402
 from src.defences.inference import DEFENCE_REGISTRY, make_defence  # noqa: E402
 from src.models.arcface_inference import find_feature_layer, load_checkpoint, predict_logits  # noqa: E402
 from src.xai.attribution import XAI_REGISTRY  # noqa: E402
+from src.xai.deeplift import deeplift as deeplift_maps, part_sums as deeplift_part_sums  # noqa: E402
 from src.xai.seg_masks import load_mask_file  # noqa: E402
 from src.xai.part_baselines import (DEFAULT_PART_SAMPLES, DEFAULT_PATCH, DEFAULT_PIXEL_SAMPLES,  # noqa: E402
                                     ESTIMATORS, LIME_ALPHA, LIME_KERNEL_WIDTH, aggregate_to_parts, design,
@@ -270,7 +278,7 @@ from src.xai.shapley import (DEFAULT_GROUPS, DEFAULT_WORKERS, METHODS, asa_order
                              coalition_images, deletion_from_values, exact_shapley, format_groups, group_masks,
                              groups_from_config, model_outputs, normalise_groups, order_from_scores,
                              oriented_phi, parse_groups, part_masses, score_values, shapley_interactions,
-                             shift_part)
+                             shift_part, coalition_keep, hide)
 
 from src.models.anatomy_model import attention_maps, model_arch, part_names, part_receipt  # noqa: E402
 
@@ -290,6 +298,7 @@ ATTACKS = ("fgsm", "pgd", "aas_pgd", "bpda_pgd")
 NON_ADAPTIVE = ("fgsm", "pgd", "aas_pgd")      # computed on the undefended model; the image meets every defence
 SCORES = ("margin", "logit")
 SOURCES = ("asa", "layercam", "eigencam", "attention", "receipt", "random")
+DEEPLIFT_COLUMNS = ("dl_rest", "dl_total", "dl_delta", "dl_gap", "dl_rel_gap")
 CONDITIONS = ("clean", "noise", "attack", "defence_on_clean", "noise+defence", "attack+defence")
 TARGET_KINDS = {"true": "true_class", "pred": "adv_class", "genuine": "genuine", "impostor": "impostor"}
 VERIF_TARGETS = ("genuine", "impostor")
@@ -491,8 +500,9 @@ class Context:
                  cams, target_layer, capabilities, receipt_index, asa_batch_size, seed, workers=1,
                  part_estimators=(), part_samples=DEFAULT_PART_SAMPLES, part_methods=None, pixel_estimators=(),
                  pixel_samples=DEFAULT_PIXEL_SAMPLES, patch=DEFAULT_PATCH, pixel_conditions=(), pixel_methods=(),
-                 templates=None, verif_conditions=()):
+                 templates=None, verif_conditions=(), deeplift=False):
         self.model, self.clean, self.labels, self.base_rows = model, clean, labels, base_rows
+        self.deeplift = deeplift
         self.groups, self.names = groups, [name for name, _ in groups]
         self.baselines, self.score, self.cams, self.target_layer = baselines, score, cams, target_layer
         self.capabilities, self.receipt_index, self.asa_batch_size = capabilities, receipt_index, asa_batch_size
@@ -554,13 +564,16 @@ class Context:
         self.methods = (["asa"] + [f"{e}_parts" for e in self.part_estimators]
                         + [f"{e}_pixels" for e in self.pixel_estimators] + list(cams)
                         + (["attention"] if capabilities["attention"] else [])
-                        + (["receipt"] if capabilities["receipt"] else []))
+                        + (["receipt"] if capabilities["receipt"] else [])
+                        + (["deeplift"] if deeplift else []))
         n = self.names
         optional = [f"mass_{s}_{g}" for s in list(cams) + (["attention"] if capabilities["attention"] else [])
                     for g in n]
         if capabilities["receipt"]:
             optional += [f"receipt_{g}" for g in n] + ["receipt_sum"]
         optional += [f"del_auc_{s}" for s in SOURCES if s in ("asa", "random") or s in maps]
+        if deeplift:
+            optional += [f"mass_deeplift_{g}" for g in n] + list(DEEPLIFT_COLUMNS) + ["del_auc_deeplift"]
         optional += [f"{e}_{kind}_{g}" for kind, ests in (("parts", self.part_estimators),
                                                           ("pixels", self.pixel_estimators))
                      for e in ests for g in n]
@@ -609,6 +622,38 @@ def js_columns(ctx, maps):
     return {f"js_{a}__{b}": v for (a, b), v in js.items()}
 
 
+def deeplift_results(ctx, images, targets, times):
+    """DeepLIFT (src/xai/deeplift.py) of every class target and hiding baseline: (target, baseline) -> result.
+
+    The reference of an image is ASA's empty-coalition image of the baseline (every group hidden, the
+    pixels outside the groups kept), so DeepLIFT splits the same difference v(full) - v(empty) as phi."""
+    out = {}
+    per_image = 1.0 / max(len(images), 1)
+    for baseline in ctx.baselines:
+        refs = np.stack([hide(images[i], coalition_keep(ctx.masks[i], 0), baseline) for i in range(len(images))])
+        for target, class_idx in targets.items():
+            start = time.perf_counter()
+            out[(target, baseline)] = deeplift_maps(ctx.model, images, refs, class_idx)
+            seconds = (time.perf_counter() - start) * per_image
+            times.setdefault(target, {})
+            times[target]["deeplift"] = times[target].get("deeplift", 0.0) + seconds / len(ctx.baselines)
+    return out
+
+
+def deeplift_columns(res, i, masks, names, values, present):
+    """Row columns of image *i* from one DeepLIFT result: part sums oriented like phi (mass_deeplift_<g>; the
+    convention 23 compares with oriented phi), the sum outside the groups, the summation-to-delta gap, and the
+    deletion AUC of the DeepLIFT order on the ASA game's values."""
+    sums, rest = deeplift_part_sums(res["maps"][i], masks)
+    oriented = oriented_phi(sums, values[-1], values[0])
+    order = order_from_scores(oriented, present)
+    delta = float(res["delta"][i])
+    return {**{f"mass_deeplift_{g}": float(v) for g, v in zip(names, oriented)},
+            "dl_rest": rest, "dl_total": float(res["total"][i]), "dl_delta": delta, "dl_gap": float(res["gap"][i]),
+            "dl_rel_gap": float(abs(res["gap"][i]) / abs(delta)) if abs(delta) > 1e-9 else float("nan"),
+            "del_auc_deeplift": float("nan") if order is None else deletion_from_values(values, order)["auc"]}
+
+
 def condition_rows(ctx, images, info, extra=None, timings=None):
     """Rows of one condition: every image x baseline x target. Returns (rows, predictions).
 
@@ -628,6 +673,7 @@ def condition_rows(ctx, images, info, extra=None, timings=None):
     expl = explanations(ctx.model, images, targets, ctx.cams, ctx.target_layer, ctx.capabilities, ctx.receipt_index,
                         logits, ctx.score, expl_times)
     timings["explanations"] = timings.get("explanations", 0.0) + time.perf_counter() - start
+    dl = deeplift_results(ctx, images, targets, expl_times) if ctx.deeplift else {}
 
     diff = (images - ctx.clean).reshape(len(images), -1)
     linf, l2 = np.abs(diff).max(axis=1), np.sqrt((diff ** 2).sum(axis=1))
@@ -707,6 +753,8 @@ def condition_rows(ctx, images, info, extra=None, timings=None):
                         order = orders[src]
                         row[f"del_auc_{src}"] = (float("nan") if order is None
                                                  else deletion_from_values(values, order)["auc"])
+                if (target, baseline) in dl:
+                    row.update(deeplift_columns(dl[(target, baseline)], i, ctx.masks[i], names, values, present))
                 maps = {"asa": game_map(phi, values[-1], values[0], ctx.player_maps[i]), **native}
                 if "receipt" in scores:
                     maps["receipt"] = player_value_map(scores["receipt"], ctx.player_maps[i])
@@ -1056,6 +1104,10 @@ def main(argv=None):
     ap.add_argument("--score", default="margin", choices=SCORES,
                     help="margin (target logit minus the best other margin-free logit) or logit")
     ap.add_argument("--cams", default="layercam,eigencam", help="CAMs for part masses ('none' skips them)")
+    ap.add_argument("--deeplift", action="store_true",
+                    help="also DeepLIFT-Rescale (src/xai/deeplift.py) with ASA's empty-coalition image as the "
+                         "reference: mass_deeplift_<g> (part sums, oriented like phi), dl_* (summation-to-delta "
+                         "gap) and del_auc_deeplift on every class-target row")
     ap.add_argument("--target-layer", default=None,
                     help="layer the CAMs explain (default: the last 4-D activation, block14_sepconv2_act)")
     ap.add_argument("--part-baselines", default="kernelshap,lime",
@@ -1337,7 +1389,7 @@ def main(argv=None):
                       pixel_estimators=pixel_estimators, pixel_samples=args.pixel_samples, patch=args.patch_size,
                       pixel_conditions=pixel_conditions, pixel_methods=pixel_hiding,
                       templates=batch_templates(templates, start, len(batch), args.data_root),
-                      verif_conditions=verif_conditions)
+                      verif_conditions=verif_conditions, deeplift=args.deeplift)
         if len(batch) not in warmed:
             warmup_seconds += warm_up(ctx, coalitions=not warmed)
             warmed.add(len(batch))
@@ -1391,6 +1443,10 @@ def main(argv=None):
                "noise": "epsilon * sign(uniform(-1, 1)) from numpy default_rng(seed), rounded to 8 bits (as in 05)",
                "defences": {d: {"quality": p} if d == "jpeg" else {"bits": p} for d, (_, p) in defences.items()},
                "baselines": baselines, "score": args.score, "cams": cams, "cam_layer": target_layer,
+               "deeplift": ({"rule": "rescale; gradient through ops without a rule; ArcFace head as one block",
+                             "reference": "ASA's empty-coalition image of each hiding baseline",
+                             "median_rel_gap": float(np.nanmedian(rows.dl_rel_gap)) if "dl_rel_gap" in rows else None}
+                            if args.deeplift else None),
                "anatomy": capabilities, "targets": "true class; predicted class where it differs (not clean)" + (
                    "; genuine and impostor templates (score verif) on " + ", ".join(verif_conditions)
                    if args.verif_pairs else ""),

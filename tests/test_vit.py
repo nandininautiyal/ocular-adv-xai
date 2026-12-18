@@ -379,3 +379,94 @@ def test_29_transfer_matrix(tmp_path):
         s29.main(["--models", f"a={ckpts['a']},b={ckpts['b']}", "--correct-csvs", f"a={path},b={other}"])
     with pytest.raises(SystemExit):
         s29.main(["--models", f"a={ckpts['a']}", "--correct-csvs", f"a={path}"])
+
+
+# ------------------------------------------------------------------ DeepLIFT (src/xai/deeplift.py, 22 --deeplift)
+
+def _arcface_model(emb_fn, n_classes=3, size=16):
+    from src.models.recognition_model import ArcFace
+    img, lab = tf.keras.Input((size, size, 3), name="image"), tf.keras.Input((n_classes,), name="label")
+    out = ArcFace(n_classes=n_classes, s=64.0, m=0.5, name="arcface")([emb_fn(img), lab])
+    return tf.keras.Model([img, lab], out)
+
+
+def test_deeplift_matches_the_closed_form_of_a_one_layer_relu_network():
+    from src.xai.deeplift import deeplift
+    tf.keras.utils.set_random_seed(0)
+    rng = np.random.default_rng(0)
+    x, x0 = rng.uniform(0, 1, (2, 2, 16, 16, 3)).astype(np.float32)
+    hidden, readout = tf.keras.layers.Dense(5, activation="relu"), tf.keras.layers.Dense(4)
+    model = _arcface_model(lambda i: readout(hidden(tf.keras.layers.Flatten()(i))))
+    w = rng.normal(size=4).astype(np.float32)
+    res = deeplift(model, x, x0, direction=w)
+    (W1, b1), (W2, _) = hidden.get_weights(), readout.get_weights()
+    X, X0 = x.reshape(2, -1), x0.reshape(2, -1)
+    z, z0 = X @ W1 + b1, X0 @ W1 + b1
+    mult = (np.maximum(z, 0) - np.maximum(z0, 0)) / (z - z0)              # the Rescale rule, by hand
+    want = ((X - X0) * ((mult * (W2 @ w)) @ W1.T)).reshape(2, 16, 16, 3).sum(-1)
+    np.testing.assert_allclose(res["maps"], want, atol=1e-6)
+
+
+def test_deeplift_sums_to_delta_on_relu_networks_through_the_arcface_head():
+    """Conv, batch norm, ReLU, residual add, GAP, Dense(ReLU), then the ArcFace margin: summation-to-delta."""
+    from src.xai.deeplift import deeplift, deeplift_model
+
+    def net(i):
+        h = tf.keras.layers.Activation("relu")(tf.keras.layers.BatchNormalization()(
+            tf.keras.layers.Conv2D(6, 3, padding="same")(i), training=False))
+        h = tf.keras.layers.Add()([h, tf.keras.layers.Activation("relu")(tf.keras.layers.Conv2D(6, 3, padding="same")(h))])
+        return tf.keras.layers.Dense(4)(tf.keras.layers.Dense(8, activation="relu")(
+            tf.keras.layers.GlobalAveragePooling2D()(h)))
+    tf.keras.utils.set_random_seed(1)
+    model = _arcface_model(net)
+    rng = np.random.default_rng(1)
+    x, x0 = rng.uniform(0, 1, (2, 5, 16, 16, 3)).astype(np.float32)
+    from src.models.arcface_inference import predict_logits
+    y = predict_logits(model, x).argmax(1)
+    res = deeplift(model, x, x0, y)
+    logits = predict_logits(model, x)
+    others = logits.copy()
+    others[np.arange(5), y] = -np.inf
+    np.testing.assert_allclose(res["score"], logits[np.arange(5), y] - others.max(1), atol=1e-3)   # the ASA margin
+    np.testing.assert_allclose(res["gap"], 0.0, atol=1e-3 * np.abs(res["delta"]).max())
+    report = deeplift_model(model)[2]
+    assert report["rescale"] == 3 and report["gradient"] == []
+
+
+def test_deeplift_on_the_vits_reports_its_gap(models, x):
+    from src.xai.deeplift import deeplift, deeplift_model
+    from src.models.arcface_inference import predict_logits
+    for arch, model in models.items():
+        y = predict_logits(model, x).argmax(1)
+        res = deeplift(model, x, np.full_like(x, 0.5), y)
+        assert res["maps"].shape == (len(x), 256, 256) and np.isfinite(res["maps"]).all()
+        np.testing.assert_allclose(res["total"] - res["delta"], res["gap"], atol=1e-6)
+        report = deeplift_model(model)[2]
+        assert report["transformer_blocks"] == 2 and "vit_norm" in report["gradient"]   # LayerNorm: no rule
+
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_22_deeplift_columns_and_23_faithfulness(script, analyse, inputs, tmp_path, arch):  # noqa: F811
+    ckpt = tmp_path / f"{arch}.keras"
+    _perturbed(arch, n_classes=int(inputs["frame"].true_idx.max()) + 1).save(ckpt)
+    out = tmp_path / "out"
+    args = common(inputs, out)
+    args[1] = str(ckpt)
+    script.main(args + ["--max-images", "2", "--levels", "2", "--attacks", "pgd", "--defences", "jpeg", "--steps", "2",
+                        "--baselines", "blur,mean", "--cams", "layercam", "--deeplift", "--tag", arch])
+    rows = pd.read_csv(out / f"rows_asa_{arch}.csv")
+    summary = json.loads((out / f"summary_asa_{arch}.json").read_text())
+    groups = ["iris", "sclera", "lid", "brow", "skin"]
+    cls = rows[rows.target.isin(["true", "pred"])]
+    assert cls[[f"mass_deeplift_{g}" for g in groups] + ["dl_delta", "dl_gap", "del_auc_deeplift"]].notna().all().all()
+    np.testing.assert_allclose(cls.dl_total - cls.dl_delta, cls.dl_gap, atol=1e-4)
+    # parts + rest = total, after undoing the orientation
+    sign = np.where(cls.v_full < cls.v_empty, -1.0, 1.0)
+    parts = cls[[f"mass_deeplift_{g}" for g in groups]].sum(axis=1) * sign
+    np.testing.assert_allclose(parts + cls.dl_rest, cls.dl_total, rtol=1e-4, atol=1e-3)
+    assert summary["deeplift"]["reference"].startswith("ASA's empty-coalition")
+    checks = analyse.check_rows(rows, summary)
+    assert checks
+    analyse.main(["--rows", str(out / f"rows_asa_{arch}.csv"), "--n-boot", "20", "--out-dir", str(tmp_path / "an")])
+    faith = pd.read_csv(tmp_path / "an" / "faithfulness.csv")
+    assert "deeplift" in set(faith.source) and faith[faith.source == "deeplift"].dl_rel_gap_median.notna().any()
