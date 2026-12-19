@@ -429,7 +429,7 @@ def test_deeplift_sums_to_delta_on_relu_networks_through_the_arcface_head():
     others[np.arange(5), y] = -np.inf
     np.testing.assert_allclose(res["score"], logits[np.arange(5), y] - others.max(1), atol=1e-3)   # the ASA margin
     np.testing.assert_allclose(res["gap"], 0.0, atol=1e-3 * np.abs(res["delta"]).max())
-    report = deeplift_model(model)[2]
+    report = deeplift_model(model)[3]
     assert report["rescale"] == 3 and report["gradient"] == []
 
 
@@ -441,7 +441,7 @@ def test_deeplift_on_the_vits_reports_its_gap(models, x):
         res = deeplift(model, x, np.full_like(x, 0.5), y)
         assert res["maps"].shape == (len(x), 256, 256) and np.isfinite(res["maps"]).all()
         np.testing.assert_allclose(res["total"] - res["delta"], res["gap"], atol=1e-6)
-        report = deeplift_model(model)[2]
+        report = deeplift_model(model)[3]
         assert report["transformer_blocks"] == 2 and "vit_norm" in report["gradient"]   # LayerNorm: no rule
 
 
@@ -470,3 +470,37 @@ def test_22_deeplift_columns_and_23_faithfulness(script, analyse, inputs, tmp_pa
     analyse.main(["--rows", str(out / f"rows_asa_{arch}.csv"), "--n-boot", "20", "--out-dir", str(tmp_path / "an")])
     faith = pd.read_csv(tmp_path / "an" / "faithfulness.csv")
     assert "deeplift" in set(faith.source) and faith[faith.source == "deeplift"].dl_rel_gap_median.notna().any()
+
+
+def test_deeplift_is_exact_through_max_pooling():
+    """Captum's max-pool rule: conv / ReLU / max-pool stacks sum to the delta (the plain gradient does not)."""
+    from src.xai.deeplift import deeplift, deeplift_model
+
+    def net(i):
+        h = i
+        for c in (6, 8):
+            h = tf.keras.layers.Activation("relu")(tf.keras.layers.Conv2D(c, 3, padding="same")(h))
+            h = tf.keras.layers.MaxPooling2D(3, 2, padding="same")(h)
+        return tf.keras.layers.Dense(4)(tf.keras.layers.GlobalAveragePooling2D()(h))
+    tf.keras.utils.set_random_seed(3)
+    model = _arcface_model(net, size=32)
+    rng = np.random.default_rng(3)
+    x = rng.uniform(0, 1, (4, 32, 32, 3)).astype(np.float32)
+    x0 = np.repeat(np.repeat(x[:, ::8, ::8], 8, 1), 8, 2)
+    res = deeplift(model, x, x0, [0, 1, 2, 0])
+    np.testing.assert_allclose(res["gap"], 0.0, atol=1e-3 * np.abs(res["delta"]).max())
+    assert deeplift_model(model)[3]["maxpool"] == 2
+
+
+def test_deeplift_is_exact_on_the_attention_head():
+    """The attention pool and the ArcFace head form one block: the attn model sums to the delta."""
+    from src.xai.deeplift import deeplift, deeplift_model
+    from src.models.arcface_inference import predict_logits
+    from test_anatomy_model import tiny_cfg
+    tf.keras.utils.set_random_seed(4)
+    model = am.build_anatomy_model(tiny_cfg(), "attn")
+    x = make_images(3)
+    res = deeplift(model, x, np.full_like(x, 0.5), predict_logits(model, x).argmax(1))
+    report = deeplift_model(model)[3]
+    assert report["head_block"].startswith("attention pool") and "attention_pool" not in report["gradient"]
+    np.testing.assert_allclose(res["gap"], 0.0, atol=1e-3 * max(np.abs(res["delta"]).max(), 1.0))

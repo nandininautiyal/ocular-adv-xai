@@ -14,14 +14,15 @@ pre-activations. Linear operations (convolutions, dense layers, batch norm in in
 reshapes, the ImageNet normalisation) keep their own derivative. With only these operations the
 contributions sum EXACTLY to score(x) - score(x0) ("summation-to-delta").
 
-Operations with no Rescale rule keep their ordinary gradient (as in Captum's DeepLift): max pooling (the
-rule of the DeepLIFT paper), LayerNorm, softmax attention, the attention pooling heads and the L2
-normalisation of the ArcFace head. Through them summation-to-delta holds only approximately, so every
+Max pooling uses the Rescale rule on the element each window selects (Captum's DeepLift max-pool rule),
+which keeps summation-to-delta through the pool. Operations with no rule keep their ordinary gradient (as
+in Captum's DeepLift): LayerNorm, softmax attention and the attention pooling heads. Through them summation-to-delta holds only approximately, so every
 result reports the gap ``sum(contributions) - (score(x) - score(x0))``: report it next to any DeepLIFT
 number.
 
-The ArcFace head (L2 normalisation, cosine with the class weights) is treated as one block, as DeepLIFT
-treats any block without a rule of its own: its multiplier is the gradient of the score at the midpoint
+The ArcFace head (L2 normalisation, cosine with the class weights), and for models with an attention pool
+the pool and everything after it, is treated as one block, as DeepLIFT treats any block without a rule of
+its own: its multiplier is the gradient of the score at the midpoint
 of the image's and the reference's embeddings, rescaled so that the block's contributions sum exactly to
 its change. The remaining gap therefore comes only from the backbone operations listed above.
 
@@ -115,6 +116,29 @@ class DLDense(tf.keras.layers.Layer):
         return rescale(self.fn, z)
 
 
+class DLMaxPool(tf.keras.layers.Layer):
+    """MaxPooling2D under the Rescale rule applied to the element the pool selects in the image (the
+    max-pool rule of Captum's DeepLift): output = pool(x0) + m * (x[sel] - x0[sel]), m = (pool(x) -
+    pool(x0)) / (x[sel] - x0[sel]), sel = the argmax of each window in x. Forward values are exact and
+    the contributions through the pool sum to its change (the plain gradient does not)."""
+
+    def __init__(self, inner, **kwargs):
+        super().__init__(**kwargs)
+        self.inner = inner
+
+    def call(self, xx):
+        x, x0 = _split(xx)
+        y0 = self.inner(x0)
+        size, strides = list(self.inner.pool_size), list(self.inner.strides)
+        y, argmax = tf.nn.max_pool_with_argmax(x, [1] + size + [1], [1] + strides + [1],
+                                               self.inner.padding.upper(), include_batch_in_index=True)
+        x0_sel = tf.reshape(tf.gather(tf.reshape(x0, [-1]), tf.reshape(argmax, [-1])), tf.shape(y))
+        d = y - x0_sel                                    # x[sel] - x0[sel]; y = x[sel] carries the gradient
+        big = tf.abs(d) > EPS_DELTA
+        m = tf.where(big, (y - y0) / tf.where(big, d, tf.ones_like(d)), tf.ones_like(d))
+        return tf.concat([y0 + (y - tf.stop_gradient(x0_sel)) * tf.stop_gradient(m), y0], axis=0)
+
+
 class DLTransformerBlock(tf.keras.layers.Layer):
     """src/models/vit.TransformerBlock under DeepLIFT: the block's own forward pass (same weights), with its
     GELU by the Rescale rule; LayerNorm and softmax attention keep their gradient."""
@@ -147,6 +171,9 @@ def _wrap(layer, report):
     if isinstance(layer, tf.keras.layers.ReLU):
         report["rescale"] += 1
         return DLActivation(tf.nn.relu, name=f"dl_{layer.name}")
+    if isinstance(layer, tf.keras.layers.MaxPooling2D) and layer.data_format == "channels_last":
+        report["maxpool"] += 1
+        return DLMaxPool(layer, name=f"dl_{layer.name}")
     if isinstance(layer, tf.keras.layers.Dense) and _activation_fn(layer) is not None:
         report["rescale"] += 1
         return DLDense(layer, name=f"dl_{layer.name}")
@@ -156,7 +183,7 @@ def _wrap(layer, report):
     act = getattr(layer, "activation", None)
     if act is not None and _activation_fn(layer) is not None:
         report["gradient"].append(f"{layer.name} (activation inside {type(layer).__name__})")
-    elif type(layer).__name__ in ("AttentionPool", "MaxPooling2D", "GlobalMaxPooling2D", "Softmax"):
+    elif type(layer).__name__ in ("AttentionPool", "GlobalMaxPooling2D", "Softmax"):
         report["gradient"].append(layer.name)
     return layer
 
@@ -164,36 +191,55 @@ def _wrap(layer, report):
 _CACHE = {}
 
 
-def deeplift_model(model):
-    """(paired image -> embedding model, ArcFace layer, report) of *model* (cached per model).
+def _head_start(model):
+    """The tensor where the head block starts: the input of an attention pool if the model has one
+    (its softmax weighting has no DeepLIFT rule), else None (the head block is the ArcFace head alone)."""
+    for layer in model.layers:
+        if type(layer).__name__ == "AttentionPool":
+            return layer.input
+    return None
 
-    report: counts of the rescaled activations and TransformerBlocks (their GELUs), and the layers that
-    keep their gradient: where summation-to-delta is not exact (besides the ArcFace L2 normalisation)."""
+
+def deeplift_model(model):
+    """(paired image -> head-block input model, head function, ArcFace layer, report), cached per model.
+
+    The head block is the ArcFace head (L2 normalisation, cosine), plus the attention pool and the layers
+    after it for models with one; it is treated as one block (rescaled midpoint gradient). Everything
+    before it is cloned with the DeepLIFT rules. report: counts of rescaled activations, max pools and
+    TransformerBlocks (their GELUs), the layers that keep their gradient, and where the head block starts."""
     from src.models.arcface_inference import find_arcface_layer
     key = id(model)
     if key in _CACHE and _CACHE[key][0] is model:
         return _CACHE[key][1:]
     arcface = find_arcface_layer(model)
-    embedding = tf.keras.Model(model.inputs[0], arcface.input[0])
-    report = {"rescale": 0, "transformer_blocks": 0, "gradient": []}
-    paired = tf.keras.models.clone_model(embedding, clone_function=lambda layer: _wrap(layer, report))
-    _CACHE[key] = (model, paired, arcface, report)
-    return paired, arcface, report
+    start = _head_start(model)
+    report = {"rescale": 0, "maxpool": 0, "transformer_blocks": 0, "gradient": [],
+              "head_block": "attention pool + ArcFace head" if start is not None else "ArcFace head"}
+    if start is None:
+        trunk = tf.keras.Model(model.inputs[0], arcface.input[0])
+        head = None
+    else:
+        trunk = tf.keras.Model(model.inputs[0], start)
+        head = tf.keras.Model(start, arcface.input[0])
+    paired = tf.keras.models.clone_model(trunk, clone_function=lambda layer: _wrap(layer, report))
+    _CACHE[key] = (model, paired, head, arcface, report)
+    return paired, head, arcface, report
 
 
-def _score_fn(arcface, e, y, direction):
-    """(score function of embeddings, fixed best other class): the margin of class y minus the best other
-    class at the image's embedding *e*, or the linear readout embedding . direction."""
+def _score_fn(arcface, head, e, y, direction):
+    """(score function of head-block inputs, fixed best other class): the margin of class y minus the best
+    other class at the image's head-block input *e*, or the linear readout embedding . direction."""
+    embed = (lambda z: z) if head is None else (lambda z: head(z, training=False))
     if direction is not None:
         d = tf.constant(np.asarray(direction, np.float32))
-        return (lambda emb: tf.linalg.matvec(emb, d)), tf.zeros_like(y)
-    logits = _logits(arcface, e)
+        return (lambda z: tf.linalg.matvec(embed(z), d)), tf.zeros_like(y)
+    logits = _logits(arcface, embed(e))
     hot_y = tf.one_hot(y, int(logits.shape[1]))
     other = tf.stop_gradient(tf.argmax(tf.where(hot_y > 0, tf.fill(tf.shape(logits), -np.inf), logits), axis=1))
     hot_o = tf.one_hot(other, int(logits.shape[1]))
 
-    def score(emb):
-        lg = _logits(arcface, emb)
+    def score(z):
+        lg = _logits(arcface, embed(z))
         return tf.reduce_sum(lg * hot_y, axis=1) - tf.reduce_sum(lg * hot_o, axis=1)
     return score, other
 
@@ -228,7 +274,7 @@ def deeplift(model, images, references, class_idx=None, batch_size=8, direction=
              else np.asarray(class_idx, np.int64).reshape(-1))
     if x_all.shape != r_all.shape or len(y_all) != len(x_all):
         raise ValueError(f"images {x_all.shape}, references {r_all.shape} and {len(y_all)} classes do not match")
-    paired, arcface, _ = deeplift_model(model)
+    paired, head, arcface, _ = deeplift_model(model)
     out = {k: [] for k in ("maps", "score", "score_ref", "other_idx")}
     for s in range(0, len(x_all), batch_size):
         x = tf.constant(x_all[s:s + batch_size])
@@ -239,7 +285,7 @@ def deeplift(model, images, references, class_idx=None, batch_size=8, direction=
             tape.watch(x)
             emb = paired(tf.concat([x, x0], axis=0), training=False)
             e, e0 = emb[:n], emb[n:]
-            score_fn, other = _score_fn(arcface, e, y, direction)
+            score_fn, other = _score_fn(arcface, head, e, y, direction)
             # the head (L2 normalisation and cosine) as one block: its multiplier is the gradient at the
             # midpoint of the two embeddings, scaled so that the block's contributions sum to its change
             mid = tf.stop_gradient((e + e0) / 2.0)
@@ -248,11 +294,12 @@ def deeplift(model, images, references, class_idx=None, batch_size=8, direction=
                 g_mid = tf.reduce_sum(score_fn(mid))
             grad_mid = tf.stop_gradient(inner.gradient(g_mid, mid))
             score, score_ref = score_fn(e), score_fn(e0)
-            linear = tf.reduce_sum(grad_mid * (e - e0), axis=1)
+            axes = list(range(1, len(e.shape)))
+            linear = tf.reduce_sum(grad_mid * (e - e0), axis=axes)
             ok = tf.abs(linear) > 1e-9
             c = tf.stop_gradient(tf.where(ok, (score - score_ref) / tf.where(ok, linear, tf.ones_like(linear)),
                                           tf.ones_like(linear)))
-            surrogate = tf.stop_gradient(score_ref) + c * tf.reduce_sum(grad_mid * (e - tf.stop_gradient(e0)), axis=1)
+            surrogate = tf.stop_gradient(score_ref) + c * tf.reduce_sum(grad_mid * (e - tf.stop_gradient(e0)), axis=axes)
             total = tf.reduce_sum(surrogate)              # inside the tape, or there is no gradient
         grad = tape.gradient(total, x)
         out["maps"].append(tf.reduce_sum((x - x0) * grad, axis=-1).numpy())
