@@ -54,7 +54,7 @@ Section numbers refer to `research_record.md`.
 | `baseline-run.ipynb` | training record of the base paper's model (October) | 4.1 |
 | `cross_dataset_ubipr.ipynb` | zero-shot UBIPr verification; built, not run | - |
 | `phase2-vit-weights-and-training.ipynb` | phase 2: converts the robust and clean ViT-S (28), then trains `vit_cls` on each (03 --arch vit_cls) and evaluates them (04, 15); smoke run first | phase 2 |
-| `phase2-robustness-and-explanations.ipynb` | phase 2: gradient-masking check (24) on both ViTs, transfer matrix (29) over robust ViT, clean ViT and `attn`, ASA (22, 23) on all three, with DeepLIFT (`22 --deeplift`, `src/xai/deeplift.py`) scored on the same game | phase 2 |
+| `phase2-robustness-and-explanations.ipynb` | phase 2: gradient-masking check (24) on both ViTs, transfer matrix (29) over robust ViT, clean ViT and `attn`, ASA (22, 23) on all three, with DeepLIFT (`22 --deeplift`, `src/xai/deeplift.py`) scored on the same game and Shapley Flow (`22 --flow`, `src/xai/shapley_flow.py`; 23's `flow_shift.csv`) | phase 2 |
 
 ## Repository structure
 

@@ -504,3 +504,141 @@ def test_deeplift_is_exact_on_the_attention_head():
     report = deeplift_model(model)[3]
     assert report["head_block"].startswith("attention pool") and "attention_pool" not in report["gradient"]
     np.testing.assert_allclose(res["gap"], 0.0, atol=1e-3 * max(np.abs(res["delta"]).max(), 1.0))
+
+
+# ---------------------------------------------------------------------------
+# Shapley Flow (src/xai/shapley_flow.py)
+# ---------------------------------------------------------------------------
+
+def _two_layer_game(seed=0, n_parts=3, n_middle=3):
+    """A small nonlinear parts -> middle -> output graph, as functions and as the generic graph."""
+    rng = np.random.default_rng(seed)
+    w, v = rng.normal(size=(n_middle, n_parts)), rng.normal(size=n_middle)
+
+    def mid(r, on):
+        return float(np.tanh(w[r] @ on + 0.3 * on[0] * on[1]))
+
+    def out(m):
+        return float(v @ m + 0.5 * m[0] * m[-1])
+
+    parts, mids = [f"p{i}" for i in range(n_parts)], [f"m{r}" for r in range(n_middle)]
+    parents = {**{p: [] for p in parts}, **{m: parts for m in mids}, "y": mids}
+    functions = {m: (lambda r: lambda vis: mid(r, np.array([vis[p] for p in parts])))(r) for r, m in enumerate(mids)}
+    functions["y"] = lambda vis: out(np.array([vis[m] for m in mids]))
+
+    def state_value(state):                    # state: the coalition (bitmask) each middle node sees
+        return out(np.array([mid(r, np.array([(s >> p) & 1 for p in range(n_parts)], float))
+                             for r, s in enumerate(state)]))
+    return parts, mids, parents, functions, state_value
+
+
+def test_shapley_flow_exact_matches_the_authors_sampling_algorithm():
+    from src.xai.shapley_flow import exact_flow, flow_states, monte_carlo_flow
+    parts, mids, parents, functions, state_value = _two_layer_game()
+    mc = monte_carlo_flow(parents, functions, {p: 0.0 for p in parts}, {p: 1.0 for p in parts}, "y", 30000, seed=1)
+    states, plan = flow_states(np.ones(3, bool), 3)
+    exact = exact_flow([state_value(s) for s in states], plan, 3, 3)
+    sampled = np.array([[mc[(p, m)] for m in mids] for p in parts])
+    np.testing.assert_allclose(exact, sampled, atol=0.01)
+    np.testing.assert_allclose(exact.sum(axis=0), [mc[(m, "y")] for m in mids], atol=0.01)   # the second boundary
+
+
+def test_shapley_flow_axioms():
+    from src.xai.shapley import exact_shapley
+    from src.xai.shapley_flow import exact_flow, flow_states, uniform_values
+    _, _, _, _, state_value = _two_layer_game(seed=3, n_parts=4, n_middle=3)
+    present = np.array([True, False, True, True])                 # part 1 is absent: no edges, no credit
+    states, plan = flow_states(present, 3)
+    values = np.array([state_value(s) for s in states])
+    credit = exact_flow(values, plan, 4, 3)
+    v = uniform_values(states, values, 4)
+    np.testing.assert_allclose(credit.sum(axis=1)[present], exact_shapley(v[[0, 1, 4, 5, 8, 9, 12, 13]]), atol=1e-12)
+    assert np.all(credit[1] == 0)
+    np.testing.assert_allclose(credit.sum(), v[13] - v[0], atol=1e-12)                   # efficiency on both cuts
+    assert len(states) <= 3 * 4 * 8 + 8
+
+
+def test_shapley_flow_reduces_to_shapley_values_when_each_region_sees_one_part():
+    from src.xai.shapley import exact_shapley
+    from src.xai.shapley_flow import exact_flow, flow_states, uniform_values
+    a = np.array([1.0, -2.0, 0.5])
+
+    def value(state):                                              # middle node r reads only part r
+        on = np.array([(s >> r) & 1 for r, s in enumerate(state)], float)
+        return float(a @ on + on[0] * on[2])
+    states, plan = flow_states(np.ones(3, bool), 3)
+    values = np.array([value(s) for s in states])
+    credit = exact_flow(values, plan, 3, 3)
+    np.testing.assert_allclose(credit, np.diag(exact_shapley(uniform_values(states, values, 3))), atol=1e-12)
+
+
+def test_cell_owners_and_middle_nodes():
+    from src.xai.shapley_flow import cell_owners, middle_nodes
+    masks = np.zeros((3, 4, 4), bool)
+    masks[0, :2] = True                                            # top half: part 0
+    masks[2, 2:, :2] = True                                        # bottom left: part 2; bottom right: no group
+    owners = cell_owners(masks, (2, 2))
+    assert owners.tolist() == [0, 0, 2, -1]
+    nodes, cell_node = middle_nodes(owners, ["a", "b", "c"], has_cls=True)
+    assert nodes == ["a", "c", "rest", "cls"] and cell_node.tolist() == [0, 0, 1, 2]
+
+
+@pytest.mark.parametrize("which", ["vit_cls", "vit_attn", "cnn"])
+def test_shapley_flow_on_a_model_sums_to_asa(which):
+    """Each part's credits equal its ASA value computed on the full model: the head on cached features
+    is the model."""
+    from src.xai.shapley import coalition_outputs, exact_shapley, group_masks, score_values
+    from src.xai.shapley_flow import flow_model, shapley_flow
+    from test_anatomy_model import tiny_cfg
+    if which == "cnn":
+        tf.keras.utils.set_random_seed(6)
+        model = am.build_anatomy_model(tiny_cfg(), "attn")
+    else:
+        model = _perturbed(which)
+    x = make_images(1, seed=4)[0]
+    labels = np.zeros((256, 256), np.uint8)
+    labels[64:128] = 1
+    labels[128:160, :100] = 2
+    labels[160:200] = 3
+    names = ["iris", "sclera", "lid", "brow", "skin"]
+    class_names = ["skin", "iris", "sclera", "lid", "caruncle", "brow"]
+    groups = [("iris", ["iris"]), ("sclera", ["sclera", "caruncle"]), ("lid", ["lid"]), ("brow", ["brow"]),
+              ("skin", ["skin"])]
+    masks = group_masks(labels, class_names, groups)
+    outputs, present, _ = coalition_outputs(model, x, masks, ["blur"])
+    target = int(outputs["blur"][-1].argmax())
+    phi = exact_shapley(score_values(outputs["blur"], "margin", target=target))
+    res = shapley_flow(model, x, masks, names, {"true": target}, "blur")
+    credit = res["credit"]["true"]
+    np.testing.assert_allclose(credit.sum(axis=1), phi, atol=1e-3 * max(1.0, np.abs(phi).sum()))
+    assert np.all(credit[~present] == 0)
+    assert ("cls" in res["nodes"]) == (which != "cnn") and flow_model(model).has_cls == (which != "cnn")
+    assert res["n_images"] == 2 ** int(present.sum())
+
+
+@pytest.mark.parametrize("arch", vit.VIT_ARCHS)
+def test_22_flow_columns_and_23_flow_shift(script, analyse, inputs, tmp_path, arch):  # noqa: F811
+    ckpt = tmp_path / f"{arch}.keras"
+    _perturbed(arch, n_classes=int(inputs["frame"].true_idx.max()) + 1).save(ckpt)
+    out = tmp_path / "out"
+    args = common(inputs, out)
+    args[1] = str(ckpt)
+    script.main(args + ["--max-images", "2", "--levels", "2", "--attacks", "pgd", "--defences", "jpeg", "--steps", "2",
+                        "--baselines", "blur,mean", "--cams", "layercam", "--flow", "--tag", arch])
+    rows = pd.read_csv(out / f"rows_asa_{arch}.csv")
+    summary = json.loads((out / f"summary_asa_{arch}.json").read_text())
+    groups = ["iris", "sclera", "lid", "brow", "skin"]
+    cls = rows[rows.target.isin(["true", "pred"])]
+    has = cls[cls.baseline == "blur"]
+    assert has.flow_phi_gap.notna().all() and cls[cls.baseline == "mean"].flow_phi_gap.isna().all()
+    assert has.filter(like="__cls").notna().any().any()                     # the class token node
+    assert rows[~rows.target.isin(["true", "pred"])].flow_phi_gap.isna().all()
+    totals = np.stack([has.filter(like=f"flow_{g}__").sum(axis=1) for g in groups], axis=1)
+    np.testing.assert_allclose(totals, has[[f"phi_{g}" for g in groups]], atol=1e-2)
+    assert summary["shapley_flow"]["baselines"] == ["blur"]
+    checks = analyse.check_rows(rows, summary)
+    assert any("Shapley Flow" in c for c in checks)
+    analyse.main(["--rows", str(out / f"rows_asa_{arch}.csv"), "--n-boot", "20", "--out-dir", str(tmp_path / "an")])
+    flow = pd.read_csv(tmp_path / "an" / "flow_shift.csv")
+    assert {"through_cls", "local_iris"} <= set(flow.measure)
+    assert "Shapley Flow" in (tmp_path / "an" / "report_asa.md").read_text()

@@ -39,6 +39,14 @@ Tables (CSV in --out-dir):
                           the undefended model; BPDA-PGD fooled the model behind the defence it
                           was computed through (its attack and attack+defence rows both take
                           that outcome)
+  flow_shift.csv          (22 --flow) Shapley Flow on parts -> feature-grid regions (+ class token) -> score,
+                          true class: through_<r> = the share of the score's change that reaches it
+                          through region r (sum over parts of flow_<g>__<r>, over the sum of |.| over
+                          regions) and local_<g> = the share of part g's credit that goes through its
+                          own region (flow_<g>__<g> over the sum over r of |flow_<g>__<r>|); per
+                          condition (attack, attack+defence) x baseline x outcome: mean shift from the
+                          clean image against the same-budget control, as phi_shift (CI, Wilcoxon p,
+                          Holm), and the clean mean
   baseline_sensitivity.csv  agreement of phi between hiding baselines (blur, mean, inpaint):
                           Spearman over present groups and the share of groups with the same sign,
                           per condition variant and pooled, and same_empty_share: the share of
@@ -104,6 +112,7 @@ sys.path.insert(0, REPO)
 from src.analysis.stats import (cluster_bootstrap_median, finite_median, format_p, holm,  # noqa: E402
                                 paired_subject_ci, paired_subject_test, parse_bool)
 
+FLOW_TOLERANCE = 1e-3          # a part's Shapley Flow credits vs its phi: the head on cached features vs the model
 RECEIPT_TOLERANCE = 1e-3       # receipt_sum (and KernelSHAP's sum) vs v_full: two float32 computations of a score
 MIN_N = 10                     # fewer finite pairs: estimates only, no CI and no p-value
 VARIANT = ["condition", "attack", "adapted_to", "eps", "defence"]
@@ -288,6 +297,22 @@ def check_rows(rows, summary=None, tolerance=1e-6):
         passed.append(f"the parts receipt sums to v_full in every true / pred row (max gap {off.max():.2g}, "
                       f"float32 forward passes)")
 
+    flow_cols = [c for c in r.columns if c.startswith("flow_") and "__" in c]
+    if flow_cols and r.flow_phi_gap.notna().any():  # Shapley Flow: every part's credits sum to its phi
+        has = r.flow_phi_gap.notna().to_numpy()
+        if r.target[has].isin(VERIF_TARGETS).any():
+            raise ValueError("verification rows have Shapley Flow columns; 22 computes it for class targets only")
+        phi = r.loc[has, [f"phi_{g}" for g in groups]].to_numpy(np.float64)
+        totals = np.stack([np.nansum(r.loc[has, [c for c in flow_cols if c.startswith(f"flow_{g}__")]]
+                                     .to_numpy(np.float64), axis=1) for g in groups], axis=1)
+        off = np.abs(totals - phi).max(axis=1)
+        scale = np.maximum(1.0, np.abs(phi).sum(axis=1))
+        bad = ~(off <= FLOW_TOLERANCE * scale)
+        if bad.any():
+            raise ValueError(f"Shapley Flow credits do not sum to phi in {int(bad.sum())} rows (max gap {off.max():.3g})")
+        passed.append(f"Shapley Flow: each part's edge credits sum to its phi in all {int(has.sum()):,} rows that have "
+                      f"them (max gap {off.max():.2g}; the head on cached features against the full model)")
+
     verif = r[r.target.isin(VERIF_TARGETS)]
     if len(verif):
         if (verif.score != "verif").any():
@@ -446,6 +471,66 @@ def phi_shift(r, n_boot, by_outcome=False, target="true"):
                             "mean_shift": est, "shift_ci_low": lo, "shift_ci_high": hi,
                             "control_shift": c_est, "control_ci_low": c_lo, "control_ci_high": c_hi,
                             "diff_vs_control": d_est, "diff_ci_low": d_lo, "diff_ci_high": d_hi, "p": p})
+    return _add_holm(pd.DataFrame(out), ["p"])
+
+
+def flow_measures(r):
+    """(rows with Shapley Flow, measure columns): through_<region> and local_<g> (module docstring)."""
+    groups = groups_in(r.columns)
+    cols = [c for c in r.columns if c.startswith("flow_") and "__" in c]
+    if not cols or not r.flow_phi_gap.notna().any():
+        return pd.DataFrame(), []
+    f = r[r.flow_phi_gap.notna() & r.target.isin(CLASS_TARGETS)].copy()
+    regions = list(dict.fromkeys(c.split("__", 1)[1] for c in cols))
+    inflow = np.stack([f[[f"flow_{g}__{x}" for g in groups if f"flow_{g}__{x}" in f]].to_numpy(np.float64)
+                       .sum(axis=1) for x in regions], axis=1)          # NaN where a region does not exist
+    total = np.nansum(np.abs(inflow), axis=1, keepdims=True)
+    through = np.where(total > 0, inflow / np.where(total > 0, total, 1.0), np.nan)
+    measures = []
+    for k, x in enumerate(regions):
+        f[f"through_{x}"] = through[:, k]
+        measures.append(f"through_{x}")
+    for g in groups:
+        out = f[[c for c in cols if c.startswith(f"flow_{g}__")]].to_numpy(np.float64)
+        mag = np.nansum(np.abs(out), axis=1)
+        own = f[f"flow_{g}__{g}"].to_numpy(np.float64) if f"flow_{g}__{g}" in f else np.full(len(f), np.nan)
+        f[f"local_{g}"] = np.where(mag > 0, own / np.where(mag > 0, mag, 1.0), np.nan)
+        measures.append(f"local_{g}")
+    return f, measures
+
+
+def flow_shift(r, n_boot, target="true"):
+    """Shift of through_<region> and local_<g> from the clean image against the same-budget control, by
+    outcome (the phi_shift layout with 'measure' = the measure column and no group)."""
+    f, measures = flow_measures(r)
+    if not len(f):
+        return pd.DataFrame()
+    f = f[f.target == target]
+    clean = f[f.condition == "clean"][["image_id", "baseline"] + measures]
+    out = []
+    for condition, control in CONTROL.items():
+        cond = f[f.condition == condition]
+        if not len(cond):
+            continue
+        ctrl = f[f.condition == control]
+        on = ["image_id", "baseline", "eps"] + (["defence"] if condition == "attack+defence" else [])
+        m = cond.merge(clean, on=["image_id", "baseline"], suffixes=("", "_clean"), validate="many_to_one")
+        m = m.merge(_suffixed(ctrl, on, measures, "_ctrl"), on=on, how="left", validate="many_to_one")
+        keys = VARIANT + ["baseline", "outcome"]
+        for key, g in m.groupby(keys, sort=True):
+            info = dict(zip(keys, key))
+            subjects = g.true_idx.to_numpy()
+            for col in measures:
+                a = (g[col] - g[f"{col}_clean"]).to_numpy(np.float64)
+                b = (g[f"{col}_ctrl"] - g[f"{col}_clean"]).to_numpy(np.float64)
+                if not np.isfinite(a).any():
+                    continue
+                est, lo, hi = _mean_ci(a, subjects, n_boot)
+                d_est, d_lo, d_hi, p = _paired(a, b, subjects, n_boot)
+                out.append({**info, "measure": col, "n": int(np.isfinite(a).sum()),
+                            "clean_mean": float(np.nanmean(g[f"{col}_clean"])), "mean_shift": est,
+                            "shift_ci_low": lo, "shift_ci_high": hi, "diff_vs_control": d_est,
+                            "diff_ci_low": d_lo, "diff_ci_high": d_hi, "p": p})
     return _add_holm(pd.DataFrame(out), ["p"])
 
 
@@ -914,6 +999,22 @@ def report(tables, checks, summary, args):
                              _ci(r.control_distance, r.control_ci_low, r.control_ci_high, ".3f"),
                              _ci(r.diff_vs_control, r.diff_ci_low, r.diff_ci_high) +
                              f" (p_Holm {format_p(r.p_holm)})"] for r in t.itertuples()]) + [""]
+    flow = tables.get("flow_shift", pd.DataFrame())
+    if len(flow):
+        base = _report_baseline(flow, args)
+        t = flow[(flow.baseline == base) & (flow.condition == "attack") & flow.measure.str.startswith("through_")]
+        lines += [f"## Shapley Flow: where the score's change passes (true class, {base})", "",
+                  "through_<r> = share of v_full - v_empty that reaches the score through the features of region r "
+                  "(the cells the part covers most; cls = the ViT class token). Clean mean, and shift under attack "
+                  "minus the same-budget control, by attack outcome.", ""]
+        regions = list(dict.fromkeys(t.measure))
+        body = []
+        for key, g in t.groupby(["attack", "adapted_to", "eps", "outcome"], sort=True):
+            v = g.set_index("measure")
+            body.append([variant_name("attack", key[0], key[1], key[2]), key[3], int(v.n.max())] +
+                        [f"{v.clean_mean[x]:.2f} / {_ci(v.diff_vs_control[x], v.diff_ci_low[x], v.diff_ci_high[x])}"
+                         f" (p_Holm {format_p(v.p_holm[x])})" if x in v.index else "n/a" for x in regions])
+        lines += _markdown(["attack", "outcome", "n"] + [x[len("through_"):] for x in regions], body) + [""]
     lines += _report_fu(tables, summary, args)
     return "\n".join(lines)
 
@@ -1050,6 +1151,7 @@ def main(argv=None):
               "faithfulness": faithfulness(r, args.n_boot),
               "attribution_restoration": attribution_restoration(r, args.n_boot),
               "sampling_error": sampling_error(r, args.n_boot),
+              "flow_shift": flow_shift(r, args.n_boot),
               "verification_scores": verification_scores(r, args.n_boot),
               "verification_shift": verification_shift(r, args.n_boot),
               "runtime": runtime(r),
