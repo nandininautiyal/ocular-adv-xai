@@ -134,6 +134,7 @@ ocular-adv-xai/
 | 27_analyse_detector.py | detection tables from the rows of 26: label change, Feature Squeezing, PASA-style noise sensitivity, LayerCAM and ASA consistency; AUROC with subject-bootstrap intervals and detection rate at 5 % false alarms (held-out subjects, random tie-breaking) | laptop |
 | 28_convert_vit_weights.py | phase 2: downloads the robust ViT-S + ConvStem (RobustBench Singh2023) and the clean DeiT-S (timm), converts them to the tf-keras ViT of `src/models/vit.py` and checks logit parity with the originals (must print PARITY PASSED) | Kaggle CPU |
 | 29_transfer_attacks.py | phase 2: PGD and MIM crafted on each model and shown to every model (images correct for all of them), with and without JPEG; source x target matrix of success rates, white-box on the diagonal | Kaggle GPU |
+| 30_explanation_warning.py | phase 2: can the probe's own three-level explanation (ASA, Shapley Flow, DeepLIFT; 22's rows) flag an attack, including failed ones? AUROC of probe-only scores against the model's margin | CPU |
 
 Each script's docstring gives its smoke-run and full-run commands.
 

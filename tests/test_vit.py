@@ -642,3 +642,45 @@ def test_22_flow_columns_and_23_flow_shift(script, analyse, inputs, tmp_path, ar
     flow = pd.read_csv(tmp_path / "an" / "flow_shift.csv")
     assert {"through_cls", "local_iris"} <= set(flow.measure)
     assert "Shapley Flow" in (tmp_path / "an" / "report_asa.md").read_text()
+
+
+def _load(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"s_{name}", os.path.join(REPO, "scripts", f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_30_explanation_warning_on_22_rows(script, inputs, tmp_path):  # noqa: F811
+    """30 scores 22's rows (flow + DeepLIFT on a tiny ViT) and writes AUROCs for every score it can compute."""
+    ckpt = tmp_path / "vit_cls.keras"
+    _perturbed("vit_cls", n_classes=int(inputs["frame"].true_idx.max()) + 1).save(ckpt)
+    out = tmp_path / "out"
+    args = common(inputs, out)
+    args[1] = str(ckpt)
+    script.main(args + ["--max-images", "3", "--levels", "1,2", "--attacks", "pgd", "--defences", "jpeg",
+                        "--steps", "2", "--baselines", "blur", "--cams", "layercam", "--flow", "--deeplift",
+                        "--tag", "w"])
+    warn = _load("30_explanation_warning")
+    table = warn.main(["--rows", str(out / "rows_asa_w.csv"), "--names", "tiny", "--n-boot", "20",
+                       "--out-dir", str(tmp_path / "warn"), "--tag", "t"])
+    assert {"margin", "cls_route", "locality", "asa_vs_deeplift", "asa_vs_layercam"} <= set(table.score)
+    assert any(s.startswith("margin+") for s in table.score)
+    assert table.auroc.between(0, 1).all()
+    assert (tmp_path / "warn" / "warning_t.md").read_text().startswith("# Can the explanation")
+
+
+def test_30_auroc_and_out_of_fold_combination():
+    warn = _load("30_explanation_warning")
+    rng = np.random.default_rng(0)
+    subjects = np.repeat(np.arange(20), 4)
+    labels = np.tile([0, 0, 1, 1], 20).astype(float)
+    margin = rng.normal(size=80) + 0.2 * labels
+    extra = rng.normal(size=80) + 2.0 * labels          # an informative second score
+    comb = warn.combined_score(np.column_stack([margin, extra]), labels, subjects)
+    assert np.isfinite(comb).all()
+    assert warn.auroc(comb[labels == 0], comb[labels == 1]) > warn.auroc(margin[labels == 0], margin[labels == 1])
+    est, lo, hi = warn.auroc_ci(margin[labels == 0], margin[labels == 1], subjects[labels == 0],
+                                subjects[labels == 1], 200)
+    assert lo <= est <= hi
