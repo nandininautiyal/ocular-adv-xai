@@ -66,6 +66,8 @@ def find_feature_layer(model):
         return "block14_sepconv2_act"
     if "vit_token_grid" in names:              # phase 2 ViTs: patch tokens after the final LayerNorm, 16 x 16
         return "vit_token_grid"
+    if "rn_features" in names:                 # phase 2 ResNet-50: last stage after its ReLU, 8 x 8 x 2048
+        return "rn_features"
 
     last = None
     for layer in model.layers:

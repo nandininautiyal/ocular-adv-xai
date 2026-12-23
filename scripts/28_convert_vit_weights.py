@@ -17,6 +17,10 @@ Two steps, each in its own process (TensorFlow and PyTorch never share one, as e
 
 ``--step all`` (default) runs export, then parity in a subprocess. Only use the weights after a pass.
 
+ResNet-50 (the phase 2 robust CNN, src/models/resnet.py): ``robust_r50`` = RobustBench Salman2020Do_R50
+(adversarially trained, l_inf 4/255; Salman et al., NeurIPS 2020) and ``clean_r50`` = torchvision resnet50
+IMAGENET1K_V1, both preset resnet50; files rn_<name>.npz / .json (torchvision key names).
+
 Sources (--source): ``robust`` = RobustBench Singh2023Revisiting_ViT-S-ConvStem (adversarially trained,
 l_inf 4/255; preset vit_s_convstem; the phase 2 model) or ``clean`` = timm deit_small_patch16_224
 (preset vit_s_patch; the clean counterpart). Any ``robustbench:<name>`` / ``timm:<name>`` with a
@@ -89,7 +93,8 @@ def step_export(args, name):
     if preset is None:
         raise SystemExit(f"no preset known for {source}: pass --preset")
     state = vc.export_state(model)
-    npz = os.path.join(args.out_dir, f"vit_{name}.npz")
+    prefix = vc.family(preset)
+    npz = os.path.join(args.out_dir, f"{prefix}_{name}.npz")
     np.savez(npz, **state)
 
     x = parity_images(args.n_images, args.size, args.seed)
@@ -99,10 +104,10 @@ def step_export(args, name):
 
     meta = {"source": source, "preset": preset, "npz": os.path.basename(npz), "sha256": sha256(npz),
             "n_keys": len(state), "n_values": int(sum(v.size for v in state.values())),
-            "keys_head": sorted(k for k in state if k.startswith("head.")),
+            "keys_head": sorted(k for k in state if k.startswith(("head.", "fc."))),
             "torch": torch.__version__, "created": datetime.datetime.now().isoformat(timespec="seconds"),
             "code_commit": git_commit()}
-    with open(os.path.join(args.out_dir, f"vit_{name}.json"), "w") as f:
+    with open(os.path.join(args.out_dir, f"{prefix}_{name}.json"), "w") as f:
         json.dump(meta, f, indent=1)
     print(f"exported {len(state)} tensors ({meta['n_values']:,} values) of {source} as preset {preset} -> {npz}")
     return meta
@@ -110,16 +115,24 @@ def step_export(args, name):
 
 def step_parity(args, name):
     os.environ.setdefault("TF_USE_LEGACY_KERAS", "1")
+    from src.models import resnet as rn
     from src.models.vit import build_vit_classifier, load_vit_weights, vit_backbone
     import tensorflow as tf
 
-    with open(os.path.join(args.out_dir, f"vit_{name}.json")) as f:
+    meta_path = next((p for p in (os.path.join(args.out_dir, f"{f}_{name}.json") for f in ("vit", "rn"))
+                      if os.path.exists(p)), None)
+    if meta_path is None:
+        raise SystemExit(f"no vit_{name}.json / rn_{name}.json in {args.out_dir}: run --step export first")
+    with open(meta_path) as f:
         meta = json.load(f)
+    is_rn = meta["preset"] in rn.RESNET_PRESETS
     npz = os.path.join(args.out_dir, meta["npz"])
     with np.load(os.path.join(args.out_dir, f"parity_{name}.npz")) as z:
         x, ref = z["images"], z["logits"]
-    model = build_vit_classifier(meta["preset"], n_classes=ref.shape[1], image_size=x.shape[1])
-    report = load_vit_weights(model, npz)
+    build, load = ((rn.build_resnet_classifier, rn.load_resnet_weights) if is_rn
+                   else (build_vit_classifier, load_vit_weights))
+    model = build(meta["preset"], n_classes=ref.shape[1], image_size=x.shape[1])
+    report = load(model, npz)
     out = np.concatenate([model(x[i:i + 8], training=False).numpy() for i in range(0, len(x), 8)])
     diff = np.abs(out - ref)
     scale = float(np.abs(ref).max())
@@ -127,17 +140,25 @@ def step_parity(args, name):
     result = {"max_abs_diff": float(diff.max()), "mean_abs_diff": float(diff.mean()), "max_abs_logit": scale,
               "top1_agreement": top1, "n_images": int(len(x)), "tol": args.tol, "load_report": report}
 
-    # the recognition models' geometry: 256 x 256, 16 x 16 tokens, resized position embeddings
-    cfg = {"model": {"input_shape": [256, 256, 3]}, "vit": {"preset": meta["preset"], "freeze_blocks": 0}}
-    image, cls, grid = vit_backbone(cfg)
-    backbone = tf.keras.Model(image, [cls, grid])
-    load_vit_weights(backbone, npz)
-    c, g = backbone(np.full((2, 256, 256, 3), 0.5, np.float32), training=False)
-    result["backbone_256"] = {"cls_shape": list(c.shape), "grid_shape": list(g.shape),
-                              "finite": bool(np.isfinite(c.numpy()).all() and np.isfinite(g.numpy()).all())}
+    # the recognition models' geometry: 256 x 256 (ViT: 16 x 16 tokens, resized position embeddings; ResNet: 8 x 8)
+    if is_rn:
+        cfg = {"model": {"input_shape": [256, 256, 3]}, "resnet": {"preset": meta["preset"], "freeze_stages": 0}}
+        image, grid = rn.resnet_backbone(cfg)
+        backbone = tf.keras.Model(image, grid)
+        rn.load_resnet_weights(backbone, npz)
+        g = backbone(np.full((2, 256, 256, 3), 0.5, np.float32), training=False)
+        result["backbone_256"] = {"grid_shape": list(g.shape), "finite": bool(np.isfinite(g.numpy()).all())}
+    else:
+        cfg = {"model": {"input_shape": [256, 256, 3]}, "vit": {"preset": meta["preset"], "freeze_blocks": 0}}
+        image, cls, grid = vit_backbone(cfg)
+        backbone = tf.keras.Model(image, [cls, grid])
+        load_vit_weights(backbone, npz)
+        c, g = backbone(np.full((2, 256, 256, 3), 0.5, np.float32), training=False)
+        result["backbone_256"] = {"cls_shape": list(c.shape), "grid_shape": list(g.shape),
+                                  "finite": bool(np.isfinite(c.numpy()).all() and np.isfinite(g.numpy()).all())}
     result["passed"] = bool(top1 == 1.0 and result["max_abs_diff"] < args.tol and result["backbone_256"]["finite"])
     meta["parity"] = result
-    with open(os.path.join(args.out_dir, f"vit_{name}.json"), "w") as f:
+    with open(meta_path, "w") as f:
         json.dump(meta, f, indent=1)
     print(json.dumps(result, indent=1))
     print("PARITY", "PASSED" if result["passed"] else "FAILED", f"({name}: {meta['source']})")
@@ -147,7 +168,8 @@ def step_parity(args, name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
-    ap.add_argument("--source", required=True, help="robust | clean | robustbench:<name> | timm:<name> | random:<preset>")
+    ap.add_argument("--source", required=True, help="robust | clean | robust_r50 | clean_r50 | robustbench:<name> | "
+                                                    "timm:<name> | torchvision:<name> | random:<preset>")
     ap.add_argument("--preset", default=None, help="vit.py preset (default: known for robust / clean)")
     ap.add_argument("--name", default=None, help="file stem (default: the source name)")
     ap.add_argument("--step", choices=("all", "export", "parity"), default="all")
@@ -158,7 +180,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tol", type=float, default=1e-3, help="largest allowed |logit difference|")
     args = ap.parse_args()
-    name = args.name or {"robust": "robust", "clean": "clean"}.get(args.source,
+    name = args.name or {"robust": "robust", "clean": "clean", "robust_r50": "robust_r50",
+                         "clean_r50": "clean_r50"}.get(args.source,
                                                                     args.source.replace(":", "_").replace("/", "_"))
     os.makedirs(args.out_dir, exist_ok=True)
     if args.step in ("all", "export"):

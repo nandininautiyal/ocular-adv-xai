@@ -32,3 +32,7 @@ datasets==2.19.1
 
 # Phase 2 ViT weights (scripts/28 only, Kaggle): timm (preinstalled on Kaggle) and RobustBench
 #   pip install git+https://github.com/RobustBench/robustbench.git
+
+# Phase 2 SAM masks (scripts/31, src/xai/sam_masks.py; Kaggle): torch and transformers >= 4.57 (SAM 3).
+# facebook/sam3 is gated on the Hugging Face hub (accept the licence, set HF_TOKEN).
+#   pip install "transformers>=4.57"

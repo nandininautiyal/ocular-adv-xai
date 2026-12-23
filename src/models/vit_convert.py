@@ -1,9 +1,10 @@
 """
 src/models/vit_convert.py
 
-PyTorch side of the ViT port (no TensorFlow here): build the torch reference model of a preset of
-``src/models/vit.py``, fetch the real weights (RobustBench or timm), and export a timm-style
-``state_dict`` as .npz for :func:`src.models.vit.load_vit_weights`.
+PyTorch side of the ViT and ResNet ports (no TensorFlow here): build the torch reference model of a preset of
+``src/models/vit.py`` or ``src/models/resnet.py``, fetch the real weights (RobustBench, timm or torchvision),
+and export the ``state_dict`` as .npz for :func:`src.models.vit.load_vit_weights` (timm keys) or
+:func:`src.models.resnet.load_resnet_weights` (torchvision keys).
 
 ``ConvBlock`` is copied from RobustBench (robustbench/model_zoo/architectures/convstem_models.py,
 MIT licence, Copyright (c) 2020 Francesco Croce, Maksym Andriushchenko, Vikash Sehwag), which in turn
@@ -16,8 +17,17 @@ import numpy as np
 SOURCES = {
     "robust": "robustbench:Singh2023Revisiting_ViT-S-ConvStem",   # preset vit_s_convstem
     "clean": "timm:deit_small_patch16_224",                       # preset vit_s_patch
+    "robust_r50": "robustbench:Salman2020Do_R50",                  # preset resnet50 (l_inf 4/255, NeurIPS 2020)
+    "clean_r50": "torchvision:resnet50",                           # preset resnet50 (IMAGENET1K_V1)
 }
-PRESET_OF_SOURCE = {SOURCES["robust"]: "vit_s_convstem", SOURCES["clean"]: "vit_s_patch"}
+PRESET_OF_SOURCE = {SOURCES["robust"]: "vit_s_convstem", SOURCES["clean"]: "vit_s_patch",
+                    SOURCES["robust_r50"]: "resnet50", SOURCES["clean_r50"]: "resnet50"}
+RESNET_PRESETS = ("resnet50", "resnet_tiny_test")
+
+
+def family(preset):
+    """"rn" for the ResNet presets of src/models/resnet.py, else "vit" (also the file prefix of 28)."""
+    return "rn" if preset in RESNET_PRESETS else "vit"
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
@@ -76,6 +86,12 @@ def torch_reference(preset, pretrained_timm=False):
     ``load_vit_weights`` expects.
     """
     torch = _torch()
+    if preset in RESNET_PRESETS:
+        from torchvision.models import resnet50
+        from torchvision.models.resnet import Bottleneck, ResNet
+        torch.manual_seed(0)
+        model = resnet50() if preset == "resnet50" else ResNet(Bottleneck, [1, 1, 1, 1])
+        return model.eval()
     import timm
     from src.models.vit import VIT_PRESETS                 # plain dict; importing vit.py loads TensorFlow
     arch = VIT_PRESETS[preset]
@@ -125,6 +141,9 @@ def fetch(source, model_dir="./rb_models"):
     elif kind == "timm":
         import timm
         model = normalised(timm.create_model(name, pretrained=True))
+    elif kind == "torchvision":
+        import torchvision
+        model = normalised(getattr(torchvision.models, name)(weights="IMAGENET1K_V1").eval())
     else:
         raise ValueError(f"unknown source {source!r}")
     return model, PRESET_OF_SOURCE.get(source)
@@ -148,6 +167,8 @@ def export_state(model):
             expected = IMAGENET_MEAN if name == "mean" else IMAGENET_STD
             if not np.allclose(arr.reshape(-1), expected, atol=1e-6):
                 raise ValueError(f"normaliser {key} = {arr.reshape(-1)}, vit.py assumes ImageNet {expected}")
+            continue
+        if key.endswith("num_batches_tracked"):        # BatchNorm counter, not a weight
             continue
         state[key] = arr
     return state

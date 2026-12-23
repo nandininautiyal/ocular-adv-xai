@@ -54,10 +54,12 @@ import numpy as np
 import tensorflow as tf
 
 from src.models.recognition_model import ArcFace, build_model
+from src.models.resnet import (FEATURE_LAYER as RESNET_FEATURE_LAYER, RESNET_ARCHS, freeze as freeze_resnet,  # noqa: E501
+                               load_resnet_weights, resnet_backbone, resnet_settings)
 from src.models.vit import (TOKEN_GRID_LAYER, VIT_ARCHS, VIT_CUSTOM_OBJECTS, freeze as freeze_vit,
                             load_vit_weights, vit_backbone, vit_settings)
 
-ARCHS = ("baseline", "gap", "attn", "attn_mask", "parts", "attnet_gate") + VIT_ARCHS
+ARCHS = ("baseline", "gap", "attn", "attn_mask", "parts", "attnet_gate") + VIT_ARCHS + RESNET_ARCHS
 MASK_LOSS_ARCHS = ("attn_mask", "parts")           # trained with the mask loss (MaskTrainer)
 MASK_ARCHS = ("attn_mask", "parts", "attnet_gate")  # need a masks file to train
 FEATURE_LAYER = "block14_sepconv2_act"
@@ -353,6 +355,8 @@ def build_anatomy_model(cfg, arch):
         return build_model(cfg)
     if arch in VIT_ARCHS:
         return _build_vit_model(cfg, arch)
+    if arch in RESNET_ARCHS:
+        return _build_resnet_model(cfg, arch)
     settings = anatomy_settings(cfg)
     n_classes, units = int(cfg["model"]["n_classes"]), int(cfg["model"]["dense_units"])
     image, features = _backbone(cfg)
@@ -423,6 +427,34 @@ def _build_vit_model(cfg, arch):
     return model
 
 
+def _build_resnet_model(cfg, arch):
+    """Phase 2 robust CNN: torchvision-equivalent ResNet-50 (src/models/resnet.py, ``cfg["resnet"]``) with the
+    ``gap`` head: GlobalAveragePooling -> Dense(dense_units, ReLU) -> Dropout(0.5) -> ArcFace. Weights from
+    ``cfg["resnet"]["weights"]`` (rn_<name>.npz of script 28); the stem and the first ``freeze_stages`` stages
+    are frozen. Compiled like the other archs."""
+    rsettings, _ = resnet_settings(cfg)
+    n_classes, units = int(cfg["model"]["n_classes"]), int(cfg["model"]["dense_units"])
+    image, features = resnet_backbone(cfg)
+    label = tf.keras.Input((n_classes,), name="label")
+    x = tf.keras.layers.GlobalAveragePooling2D(name="head_gap")(features)
+    x = tf.keras.layers.Dense(units, activation="relu", name="head_dense")(x)
+    x = tf.keras.layers.Dropout(0.5, name="head_dropout")(x)
+    output = ArcFace(n_classes=n_classes, s=cfg["arcface"]["scale"], m=cfg["arcface"]["margin"],
+                     name="arcface")([x, label])
+    model = tf.keras.Model(inputs=[image, label], outputs=output, name=f"anatomy_{arch}")
+    if rsettings.get("weights"):
+        report = load_resnet_weights(model, rsettings["weights"])
+        print(f"ResNet weights ({rsettings['preset']}) from {rsettings['weights']}: {report['layers_set']} layers, "
+              f"{report['values_set']:,} values")
+    elif not (rsettings["allow_random_init"] or rsettings["preset"] == "resnet_tiny_test"):
+        raise ValueError(f"no ResNet weights for preset {rsettings['preset']}: set resnet.weights "
+                         "(03 --backbone-weights) to the rn_<name>.npz of scripts/28_convert_vit_weights.py")
+    freeze_resnet(model, rsettings["freeze_stages"])
+    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=cfg["training"]["learning_rate"]),
+                  loss=tf.keras.losses.CategoricalCrossentropy(), metrics=["accuracy"])
+    return model
+
+
 def model_arch(model):
     """Arch name of a model built here (from its name, else its layers); ``baseline`` otherwise."""
     name = getattr(model, "name", "")
@@ -431,6 +463,8 @@ def model_arch(model):
     names = {layer.name for layer in model.layers}
     if TOKEN_GRID_LAYER in names:
         return "vit_attn" if "attention_pool" in names else "vit_cls"
+    if RESNET_FEATURE_LAYER in names:
+        return "rn_gap"
     for layer_name, arch in (("region_gate", "attnet_gate"), ("part_embedding", "parts"),
                              ("attention_pool", "attn"), ("head_gap", "gap")):
         if layer_name in names:
