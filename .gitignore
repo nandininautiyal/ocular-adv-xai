@@ -17,3 +17,7 @@ trained_models/
 ocular_recognition/
 Adversarial_Images/
 .pytest_cache/
+rb_models/
+
+# outputs of scripts/18 when run from the repo folder (label checks, validation tables)
+validation/

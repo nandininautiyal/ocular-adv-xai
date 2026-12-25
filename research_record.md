@@ -1,8 +1,10 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 3 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation: 10–11 Dec 2026; results to be wrapped up by 5 Dec, paper written after.
+Last updated: 25 Dec 2026 (phase 2 added: sections 2 phase 6, 4.12–4.18). Phase 1 text below is unchanged except where marked. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation (phase 1): 10–11 Dec 2026. Phase 2 (supervisor's asks after the evaluation): a robust ViT, newer explanation methods (DeepLIFT, Shapley Flow), segmentation with SAM; added: a robust CNN.
 
-**Where we stand.** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision). On the defence side (3 Dec): adversarial fine-tuning of the attention model gave no robust model within our compute (section 4.10); an explanation-consistency detector built on ASA (explain the input and its JPEG copy, flag disagreement) is the best of six detectors on the attention model at 5 % false alarms, 19–39 points above Feature Squeezing, but not on the base paper's head, and, like every detector tested, it fails against attacks built through the squeezer (section 4.11).
+**Where we stand (25 Dec, phase 2).** Five models are compared under the same cross-session protocol: a 2 × 2 of **robust / normal × CNN (ResNet-50) / ViT (ViT-S)**, plus phase 1's `attn`. (1) **Robustness comes from robust ImageNet pre-training, not from the architecture:** the robust ResNet and the robust ViT are fooled by PGD on 14 % and 17 % of images at 1/255 (100 images each, no gradient masking), both normal models on 100 %; robust pre-training costs 3–4 points of clean accuracy. (2) **Attacks made on robust models transfer; attacks made on normal models do not** (8/255: 34–78 % vs ≤ 24 %), and almost nothing from outside gets into a robust model. (3) **Phase 1's explanation findings hold on all five models:** defences restore labels but not explanations; failed attacks on the robust models leave the part attributions unchanged. (4) **Three levels of one explanation:** ASA (which parts), Shapley Flow (how the parts' evidence reaches the score; it sums exactly to ASA; the ViTs route 80–86 % of it through the class token), DeepLIFT (pixel detail; exact on the ResNets, 60–90 % off on the ViTs, most faithful after ASA on the robust models). (5) **The eye masks hold on blind labels** drawn from scratch (iris IoU 0.87, sclera 0.68; phase 1's prefilled labels had overstated sclera by 0.20); SAM 2.1 does not improve them and text-prompted SAM 3 fails on eye anatomy. Negative results: an explanation-based attack warning is no better than the model's own margin; adversarial training (phase 1) was not repeated. Open: UBIPr (second dataset), a second seed, part-restricted attacks.
+
+**Phase 1 summary (3 Dec).** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision). On the defence side (3 Dec): adversarial fine-tuning of the attention model gave no robust model within our compute (section 4.10); an explanation-consistency detector built on ASA (explain the input and its JPEG copy, flag disagreement) is the best of six detectors on the attention model at 5 % false alarms, 19–39 points above Feature Squeezing, but not on the base paper's head, and, like every detector tested, it fails against attacks built through the squeezer (section 4.11).
 
 ---
 
@@ -20,6 +22,11 @@ Last updated: 3 Dec 2026. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adv
 | E1 | Validated anatomical eye masks for VISOB | **Done** | 60 hand labels, section 4.7 |
 | E2 | Anatomy-guided attention (mask-supervised attention, masks needed only in training) | **Done** (1 seed): pooling heads halve the base paper's open-set EER at 1/6.5 of its size; learned attention is best; mask supervision costs part of that gain | Section 4.8 |
 | E3 | Anatomical Shapley Attribution (ASA): exact Shapley values over eye-part groups, under attack and defence, with matched noise controls | **Done**: most faithful attribution in every model; shows attacks turn the eye parts against the true identity; shows the mask-supervised attention is plausible but not faithful | Notebook 3, 2 Dec (section 4.9) |
+| P1 | Robust ViT and robust CNN (2 × 2: robust / normal × ResNet-50 / ViT-S), same recipe as phase 1 | **Done**: robustness follows robust pre-training, not the architecture; no gradient masking | Phase 2 notebooks 1–2, 16–24 Dec (sections 4.12, 4.13) |
+| P2 | Transfer attacks across the five models | **Done**: robust sources transfer, normal sources do not; robust targets are hard to reach | 5 × 5 matrix, 24 Dec (section 4.14) |
+| P3 | Explanations of the robust models under attack and defence (ASA, DeepLIFT, Shapley Flow) | **Done**: phase 1's findings hold on all five models; three-level explanation; DeepLIFT exact on CNNs | p2c and p2r runs, 22–24 Dec (sections 4.15, 4.16) |
+| P4 | Eye masks on blind labels; SAM 2.1 and SAM 3 | **Done**: masks validated without prefill; SAM gives no gain | 36 blind labels, 23 Dec (section 4.17) |
+| P5 | Explanation-based warning of failed attacks on the robust ViT | **Negative**: no better than the margin | Script 30, 23 Dec (section 4.18) |
 
 Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection). For the detector (section 4.11): Feature Squeezing (Xu, Evans & Qi, NDSS 2018: prediction change under squeezers), ML-LOO (Yang et al., AAAI 2020: dispersion of feature attributions), Ko et al., AdvML 2021 (unsupervised detection from model explanations), PASA (Bhusal et al., 2024: sensitivity of prediction and attribution to noise), and Carlini & Wagner, AISec 2017 (detectors bypassed by adaptive attacks).
 
@@ -82,6 +89,20 @@ Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 - **3 Dec, detector pilot** (CPU, notebook 3's ASA rows): explanation-consistency detection on 96 images; promising on standard attacks (PGD 1/255: 87 % at 5 % false alarms vs 45 % for label change), defeated by BPDA through JPEG. Section 4.11.
 - **3 Dec, notebook 7** (account A, scripts `26`, `27` carried in the notebook, about 4 h): detector on 300 images (one per subject) for `attn` and `baseline`; 5 attacks at 1, 2, 4/255; 6 detectors. Analysis rerun on CPU with random tie-breaking (section 5). Section 4.11.
 
+### Phase 6: phase 2, robust models and newer explanations (15 – 25 Dec)
+
+After the evaluation the supervisor asked for: a ViT compared with phase 1 (low attack success? do defences restore explanations there?), newer explanation methods (DeepLIFT, Shapley Flow), and segmentation with SAM / A2LC. A2LC was dropped (it corrects class tags of SAM masks, while our mask errors are boundaries; out of scope for the time). A robust CNN was added so that architecture and robust training can be told apart. Branch `phase2`; phase 2 notebooks in `notebooks/kaggle/phase2-*.ipynb`.
+
+- **16 Dec** (130ae97). Robust ViT-S + ConvStem (RobustBench `Singh2023Revisiting_ViT-S-ConvStem`, adversarially trained on ImageNet at l_inf 4/255) and its normal twin (timm DeiT-S) ported to tf-keras (`src/models/vit.py`), with a weight converter and a parity check against the PyTorch originals (`28`): max logit difference 1.4e-5, same top-1 on every test image. Heads `vit_cls` / `vit_attn`; blocks 0–8 of 12 frozen.
+- **16–17 Dec, phase 2 notebook 1.** `p2_robust_vit_cls` and `p2_clean_vit_cls` trained (36 epochs each, best 31, about 340 min) with phase 1's recipe. Section 4.12.
+- **17–19 Dec** (417779e, d88d7aa, 8650542). Transfer attacks (`29`); robustness and ASA notebook (notebook 2); DeepLIFT-Rescale next to ASA (`22 --deeplift`, scored by `23`), with Captum's max-pool rule and the attention pool kept in the head block. Runs **p2** (masking check on both ViTs, 3 × 3 transfer matrix, ASA) and **p2b** (+ DeepLIFT, 82 images).
+- **22 Dec** (21793a2). **Shapley Flow** (Wang, Wiens & Lundberg, AISTATS 2021) on the graph eye parts → feature-grid regions (+ the ViT class token) → score, computed exactly in closed form and checked against the authors' brute-force code. Run **p2c** (62 images; rvit, cvit, attn): flow credits sum to ASA in every row (max gap 1e-5).
+- **23 Dec** (5949897). Explanation-based attack warning (`30`, CPU, on p2c's rows): negative. Section 4.18.
+- **23 Dec.** **36 blind hand labels** (one annotator, drawn from scratch, no prefill; 36 subjects, 2 per device × light × eye; from `blind_candidates.csv`, which leaves out the 60 phase 1 images); label QC 0 of 36 flagged. **SAM notebook** (`31`, `phase2-sam-masks.ipynb`): DeepLabV3, SAM 2.1 prompted from it, SAM 3 with text prompts, all scored by `18`. Section 4.17.
+- **23–24 Dec** (04bd731). Robust ResNet-50 (RobustBench `Salman2020Do_R50`, l_inf 4/255) and normal ResNet-50 (torchvision IMAGENET1K_V1) ported (`src/models/resnet.py`; parity 6e-6, same top-1), head `rn_gap`, stem and stages 1–3 frozen. **Phase 2 notebook 1:** both trained (39 and 23 epochs, stopped early; 343 and 224 min). Section 4.12.
+- **24 Dec, phase 2 notebook 2, run p2r** (04bd731, 2 × T4, about 9 h): masking check on both ResNets, **5 × 5 transfer matrix** (rvit, cvit, attn, rcnn, ccnn; 300 images), ASA + DeepLIFT + Shapley Flow on both ResNets on p2c's probe images (48 of p2c's 62 are correct for all five models). Every row check passed. Sections 4.13–4.16.
+- **24–25 Dec.** Supervisor suggested DINOv2 / DINOv3 / Swin; to be decided against UBIPr (section 8). Team handoff plan (Deepanshu) reviewed against the branch.
+
 ---
 
 ## 3. Protocols and settings
@@ -99,6 +120,9 @@ Runs use two Kaggle accounts (A and B), with notebooks in `notebooks/kaggle/`.
 | Explanations | LayerCAM, Eigen-CAM at `block14_sepconv2_act` (8 × 8); ASA over part groups iris, sclera + caruncle, lid, brow, skin |
 | Controls | same-budget sign noise; defence on clean image; defence on noisy image |
 | New-model recipe | `configs/anatomy.yml`: cross-session recipe, epoch cap 40, early stopping patience 5, mask-loss weight λ = 1 |
+| Phase 2 models | `rvit` / `cvit`: ViT-S + ConvStem (robust) and DeiT-S (normal), `vit_cls` head, blocks 0–8 frozen (`configs/vit_robust.yml`, `vit_clean.yml`); `rcnn` / `ccnn`: ResNet-50 robust (Salman2020Do_R50) and normal (torchvision), `rn_gap` head (average pool → Dense → ArcFace), stem and stages 1–3 frozen (`configs/rn_robust.yml`, `rn_clean.yml`); all else as `anatomy.yml`; seed 1 |
+| Phase 2 explanations | ASA as in phase 1; DeepLIFT-Rescale (`22 --deeplift`), summed per part and scored on ASA's game; Shapley Flow (`22 --flow`): parts → feature-grid regions (+ class token for ViTs) → score, blur hiding |
+| Phase 2 attacks | masking check `24` (100 images per model); transfer `29` (PGD and MIM, 20 steps, 1–8 of 255, with and without JPEG, 300 images, every source × target); ASA attacks and defences as in phase 1 |
 
 ---
 
@@ -202,7 +226,7 @@ The brow lies outside most VISOB crops; brow results will not be interpreted.
 
 Learned minus heuristic IoU: iris +0.434 [0.401, 0.465], sclera +0.702 [0.657, 0.744], periocular +0.165; all p < 0.001 (Wilcoxon over subjects). Label QC: 0 of 60 files flagged.
 
-**Caveat:** most labels were corrected from the model's prefill; a few were drawn from scratch. Without the pack's `sample.csv` the two cannot be separated, so these figures are an upper bound on the model's accuracy.
+**Caveat:** most labels were corrected from the model's prefill; a few were drawn from scratch. Without the pack's `sample.csv` the two cannot be separated, so these figures are an upper bound on the model's accuracy. **Resolved in phase 2 (section 4.17):** on 36 blind labels drawn from scratch the masks reach iris 0.873 and sclera 0.678; the prefill had inflated iris by about 0.08 and sclera by about 0.20. Quote section 4.17.
 
 ### 4.8 E2: the four heads compared (cross-session, seed 1)
 
@@ -326,6 +350,127 @@ An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezi
 3. The detector is not robust: an attacker who builds the attack through the squeezer defeats it, as for every detector tested here and as Carlini & Wagner (2017) found for detectors in general. Claimed: the best detector of standard attacks on the attention model; not claimed: a defence against adaptive attacks.
 4. The pilot (96 images) overstated the margin over Feature Squeezing at 1/255 (87 % vs a label-change baseline); the 300-image run with the softmax baseline is the result to report.
 
+### 4.12 P1: the phase 2 models (cross-session, seed 1)
+
+Same data, split, recipe and evaluation as section 4.8; only the backbone and its ImageNet weights differ.
+
+| | `rvit` robust ViT-S | `cvit` normal ViT-S | `rcnn` robust ResNet-50 | `ccnn` normal ResNet-50 | `attn` (phase 1, Xception) |
+| --- | --- | --- | --- | --- | --- |
+| ImageNet weights | adversarially trained, l_inf 4/255 | standard | adversarially trained, l_inf 4/255 | standard | standard |
+| Weight parity with the original (max logit diff.) | 1.4e-5 | passed | 6.7e-6 | 5.7e-6 | – |
+| Epochs run / best | 36 / 31 | 36 / 31 | 39 / 34 | 23 / 18 | 40 / 40 |
+| Test accuracy (22,407 images) | 89.3 % | 92.9 % | 93.9 % | **97.0 %** | 97.1 % |
+| P2 EER | 3.10 % | 2.37 % | 1.98 % | **0.86 %** | 1.09 % |
+| **P3 EER, 283 unseen subjects** | 6.14 % | 6.17 % | 4.79 % | **3.99 %** | 5.00 % |
+| P3 TAR at FAR 1 % | 71.3 % | 68.8 % | 79.7 % | **82.6 %** | 77.1 % |
+| P3 rank-1 | 61.1 % | 61.5 % | 66.2 % | **74.5 %** | 67.1 % |
+| Training time (one T4) | 340 min | 339 min | 343 min | 224 min | 370 min |
+
+- **Robust pre-training costs clean accuracy:** 3.6 (ViT) and 3.1 (ResNet) points of test accuracy; P2 EER +0.7 and +1.1 points. On unseen subjects the cost is smaller (ViT: equal; ResNet: +0.8 points).
+- **The normal ResNet-50 is the best open-set model of the project** (P3 EER 3.99 %, against 5.00 % for `attn`). The ViTs, with 9 of 12 blocks frozen, are below the ResNets.
+- One seed per model; CIs in `verification_summary_*.json` are over images and subjects, not training runs.
+
+### 4.13 P1: robustness, and the gradient-masking check (`24`, 100 images per model)
+
+PGD success at budgets of 1, 2, 4, 8 levels of 255 (20 steps; Wilson CIs in the summaries):
+
+| Model | 1/255 | 2/255 | 4/255 | 8/255 | 10 → 200 steps, 5 restarts | Flags |
+| --- | --- | --- | --- | --- | --- | --- |
+| `rcnn` robust ResNet | **14 %** | **44 %** | **86 %** | 100 % | unchanged | none |
+| `rvit` robust ViT | **17 %** | **48 %** | **91 %** | 100 % | unchanged | none |
+| `ccnn` normal ResNet | 100 % | 100 % | 100 % | 100 % | – | none |
+| `cvit` normal ViT | 100 % | 100 % | 100 % | 100 % | – | none |
+| `attn` (phase 1, section 4.9) | 100 % | 100 % | 100 % | 100 % | – | none |
+
+- **Robustness follows robust pre-training, not the architecture.** The robust CNN and the robust ViT are equally hard to attack (intervals overlap at every budget); both normal models fall at one 8-bit level, as every phase 1 model did.
+- **The robustness is real.** More steps (10, 50, 200) and random restarts do not raise success; success reaches 100 % at large budgets; gradients are finite and non-zero (no images with all-zero gradient). This survives fine-tuning on VISOB with stages 1–3 (ResNet) or blocks 0–8 (ViT) frozen.
+- **Verification:** after PGD at 1/255 the genuine cosine of `ccnn` falls from 0.96 to 0.13, impostor level (0.14); that of `rcnn` falls from 0.97 to 0.94 (2/255: 0.78; 4/255: 0.36). Impostor scores do not move (untargeted attacks).
+- Earlier messages quoted the robust ViT as 15 / 50 / 96 %: those were the ASA run's images; the like-for-like numbers are the `24` numbers above.
+
+### 4.14 P2: transfer attacks (5 × 5, 300 images, `29`)
+
+PGD success on the target, without a defence (rows: model the attack was made on):
+
+| source → target | rvit | cvit | attn | rcnn | ccnn |
+| --- | --- | --- | --- | --- | --- |
+| **1/255** rvit | *20 %* | 4 % | 0 % | 2 % | 1 % |
+| cvit | 0 % | *100 %* | 0 % | 0 % | 0 % |
+| attn | 0 % | 4 % | *100 %* | 0 % | 2 % |
+| rcnn | 3 % | 3 % | 1 % | *10 %* | 1 % |
+| ccnn | 0 % | 4 % | 0 % | 0 % | *100 %* |
+| **8/255** rvit | *100 %* | 78 % | 62 % | 34 % | 57 % |
+| cvit | 1 % | *100 %* | 9 % | 1 % | 13 % |
+| attn | 2 % | 19 % | *100 %* | 1 % | 24 % |
+| rcnn | 38 % | 69 % | 65 % | *99 %* | 74 % |
+| ccnn | 1 % | 19 % | 12 % | 1 % | *100 %* |
+
+- **Attacks made on robust models transfer; attacks made on normal models do not**, for both architectures (8/255: robust sources 34–78 %, normal sources ≤ 24 %; MIM the same pattern). This fits the view that robust models' perturbations follow image features rather than model-specific noise.
+- **Robust targets are hard to reach from outside:** attacks from normal sources fool `rvit` or `rcnn` on ≤ 1.7 % of images at every budget (PGD; MIM ≤ 3.3 %); robust-to-robust transfer at 8/255 is 34–38 %.
+- **JPEG alone (non-adaptive)** stops most PGD at 1/255 on normal models (self-success with JPEG: `ccnn` 10 %, `attn` 41 %, `cvit` 58 %) and changes little on robust ones (`rcnn` 8 %, `rvit` 17 %). Under BPDA (attack through the defence) this protection disappears (sections 4.4, 4.15).
+- The ViT-only matrix of 18 Dec (`p2`, 3 × 3) is superseded by this one.
+
+### 4.15 P3: explanations under attack and defence on the phase 2 models
+
+ASA as in section 4.9 (five part groups, three hiding methods, margin score, same-budget noise controls), DeepLIFT and Shapley Flow. ViTs and `attn`: run p2c, 62 images; ResNets: run p2r, 48 of the same images (those correct for all five models). Row checks (efficiency, flow sums, verification rows, counts) passed in all five reports.
+
+**Failed attacks on robust models leave the part attribution unchanged.** `rcnn`, PGD 1/255 (47 of 48 failed), share minus noise control: iris −0.003 [−0.024, +0.016], sclera −0.005, lid +0.006, skin −0.041 (all Holm p ≥ 0.18); Shapley Flow region routes unchanged as well. `rvit`: the same for the region routes, but its class-token route drops (section 4.16). On normal models every attack succeeds and every part turns against the true identity, as in phase 1 (`ccnn` PGD 1/255, blur: iris −0.373, sclera −0.232, skin −1.056; all Holm p < 1e-7).
+
+**Defences restore labels, not explanations (all five models).** Distance of the defended attribution from the defended clean one, minus noise + defence (blur):
+
+| Model | PGD 1/255 + JPEG | BPDA-PGD through JPEG, 1/255 |
+| --- | --- | --- |
+| `rcnn` | +0.078 [+0.060, +0.099] | +0.099 [+0.071, +0.131] |
+| `rvit` | +0.171 [+0.135, +0.214] | +0.178 [+0.139, +0.224] |
+| `ccnn` | +0.128 [+0.078, +0.188] | +0.968 [+0.869, +1.059] |
+| `cvit` | +0.585 [+0.504, +0.665] | +1.086 [+1.026, +1.140] |
+
+All Holm p < 1e-8. On robust models the attack moves the attribution little in the first place (attack distance about 0.10–0.18), and the defence leaves it there. On `rvit`, JPEG restores the label of only 8 % / 2 % / 3 % of PGD images at 1 / 2 / 4 of 255 (`attn`: 51 % at 1/255; p2b); BPDA removes restoration on every model.
+
+**Faithfulness (deletion AUC, clean images, blur; lower = better; rank agreement with ASA in brackets):**
+
+| Model | ASA | DeepLIFT | LayerCAM | Eigen-CAM | random order |
+| --- | --- | --- | --- | --- | --- |
+| `rcnn` | 0.117 | **0.205** (0.80) | 0.257 (0.65) | 0.251 (0.65) | 0.480 |
+| `rvit` | 0.116 | **0.237** (0.60) | 0.333 (0.31) | 0.311 (0.40) | 0.369 |
+| `ccnn` | 0.048 | 0.158 (0.60) | **0.093** (0.80) | 0.099 (0.75) | 0.355 |
+| `cvit` | 0.092 | 0.177 (0.40) | 0.178 (0.40) | **0.130** (0.75) | 0.298 |
+
+ASA remains the most faithful (its curve uses its own game, which favours it). **After ASA, DeepLIFT is the most faithful on the two robust models; on the two normal models the CAMs are.** This matches the known observation that robust models have more meaningful input gradients. Part rankings from blur and mean hiding agree more on the ResNets (true class, Spearman 0.60 `rcnn`, 0.80 `ccnn`) than in phase 1 (0.40).
+
+**Exact vs sampled Shapley** (ResNets, clean, blur): KernelSHAP on parts with half the coalitions is off by 45–50 % of mean |phi|, LIME by 66–70 %, at the same cost; as in phase 1.
+
+### 4.16 P3: three levels of one explanation (ASA → Shapley Flow → DeepLIFT)
+
+The three methods are presented as levels of one explanation, not as an ensemble: **ASA** says which eye parts matter (exact Shapley values over five parts); **Shapley Flow** says how each part's evidence reaches the score (through the features of which region, or the ViT class token) and sums exactly to ASA; **DeepLIFT** gives pixel detail inside the parts and is exact only where the network allows it.
+
+- **Shapley Flow totals equal ASA in every row** (max gap 1e-5, all five models).
+- **Where the evidence passes (clean, blur, share of v_full − v_empty):** the ViTs route 80 % (`rvit`) and 86 % (`cvit`) through the class token; `attn` through iris cells 44 %, sclera 33 %, skin 23 %, lid 1 %, and only about 23 % of the iris's own credit passes through iris cells; the ResNets through skin regions 42–52 %, iris 24–28 %, sclera 21–25 %, lid 2 %.
+- **Successful attacks reverse the main route** in every model (`ccnn` PGD 1/255: skin route −1.09, iris −0.44; `cvit`: class token −1.69).
+- **New finding on the robust ViT:** after failed attacks the region routes and locality do not change, but the class-token route drops by 0.06–0.11 at 1/255 (Holm p ≤ 0.0014) and about 0.2 at 2/255: the attack disturbs how the evidence is pooled before it can flip the decision. The robust ResNet has no class token and shows no such change.
+- **DeepLIFT exactness:** summation gap (|sum of contributions − (output − reference output)| / |difference|) median 1e-6 on both ResNets (ReLU, inference batch norm, max pool with Captum's rule, residual adds); 60–90 % on the ViTs (LayerNorm, softmax). On `attn`, keeping the attention pool in the head block made the sums exact but its ranking worse (rank agreement 0.80 → 0.35; deletion AUC 0.337 vs random 0.363); a max-pool-only ablation is open.
+
+### 4.17 P4: eye masks on blind labels; SAM 2.1 and SAM 3 (23 Dec)
+
+36 images of 36 subjects (2 per device × light × eye), labelled from scratch by one annotator (no prefill), none from the 60 phase 1 images; QC: 0 of 36 flagged. All maps compared at 256 × 256; mean IoU with subject-cluster CIs.
+
+| Part | DeepLabV3 (masks used by ASA) | SAM 2.1, prompted from DeepLabV3 | SAM 3, text prompts | Heuristic (phase 1) |
+| --- | --- | --- | --- | --- |
+| iris (pupil incl.) | **0.873** [0.857, 0.889] | 0.882 [0.868, 0.896] | 0.246 [0.124, 0.374] | 0.488 [0.446, 0.529] |
+| sclera | **0.678** [0.639, 0.712] | 0.687 [0.651, 0.720] | 0.000 | 0.220 [0.173, 0.273] |
+| periocular (rest) | **0.947** [0.934, 0.957] | 0.939 [0.927, 0.948] | 0.778 | 0.820 [0.805, 0.836] |
+| upper lid | 0.500 [0.418, 0.579] | 0.511 [0.427, 0.586] | 0.400 | – |
+| caruncle | 0.504 [0.440, 0.568] | 0.571 [0.504, 0.636] | 0.000 | – |
+| skin | 0.860 [0.833, 0.884] | 0.830 [0.800, 0.856] | 0.627 | – |
+
+- **The masks behind ASA are validated without anchoring.** Against phase 1's mostly prefilled labels (section 4.7: iris 0.953, sclera 0.874) the blind figures are lower by about 0.08 (iris) and 0.20 (sclera): the prefill inflated agreement, as suspected. Learned minus heuristic: iris +0.385, sclera +0.459, periocular +0.127 (all p < 0.001).
+- **SAM 2.1** (`facebook/sam2.1-hiera-large`; per class: the box of DeepLabV3's mask, a click inside each of its two largest pieces, negative clicks on other parts in the box) changes iris, sclera and lid by about +0.01 (not significant), caruncle by +0.068 (p = 0.00015), skin by −0.030 and periocular by −0.009. ASA's masks do not depend on which of the two segmenters draws them; no ASA rerun with SAM masks was needed.
+- **SAM 3** (`facebook/sam3`, text only: "iris", "sclera", "eyelid", "eyebrow", "caruncle", score ≥ 0.5) found no sclera or caruncle in any image, the iris in 12 of 36 (good masks when found), marked the lower lid as eyelid in some images, and marked a brow in 17 images that have none. A general text-prompted segmenter does not replace a periocular one. A rerun with other phrases and threshold 0.3 was prepared; SAM was then dropped (25 Dec).
+- Brow: present in 4–5 images; not interpreted. Lid and caruncle IoU about 0.5: thin parts with soft boundaries; a second annotator would show how much of this is label noise (open).
+
+### 4.18 P5: an explanation-based warning of failed attacks (negative, `30`, 23 Dec)
+
+Question: on the robust ViT most attacks fail; can the explanation alone tell that an image was attacked? Probe-only scores from p2c's rows (no true label): margin (−v_full), class-token route (Shapley Flow), locality, ASA vs DeepLIFT and ASA vs LayerCAM disagreement; and margin + one score (logistic regression, out of fold over 5 subject folds). AUROC with subject-cluster bootstrap. `rvit`, failed PGD at 1/255 (53 images): margin 0.74, class-token route 0.58, locality 0.55, ASA vs DeepLIFT 0.52, margin + class-token route 0.70; at 2/255 margin 0.87, class-token route 0.57. **No explanation score beats the model's own margin, alone or combined.** Reported as one sentence in the paper.
+
 ---
 
 ## 5. Decisions and deviations
@@ -351,6 +496,17 @@ An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezi
 | 3 Dec | C4 revived as the defence contribution, built on ASA and tested against Feature Squeezing, PASA-style and adaptive attacks | It turns C3 (labels restored, explanations not) into a defence; uses notebook 3's data for a pilot at no GPU cost |
 | 3 Dec | Main detector comparison with JPEG only; JPEG + bit kept for adaptive attacks | Bit-depth explanations noisy; their max with JPEG is weaker than JPEG alone |
 | 3 Dec | Random tie-breaking at the 5 % false-alarm threshold | Feature Squeezing's score saturates at 2.0 for 6 % of benign probes of `baseline`; a strict threshold reported 0 % detection at 0 % false alarms |
+| 15 Dec | Robust model from robust ImageNet pre-training (RobustBench) instead of our own adversarial training | Our adversarial training failed twice (section 4.10); published robust backbones remove that confound and are verified by parity |
+| 15 Dec | Robust ViT-S + ConvStem (Singh, Croce & Hein, NeurIPS 2023) with DeiT-S as its normal twin | Small enough for a T4, same size class as the phase 1 models; a robust and a normal model of one architecture |
+| 17 Dec | Commits by team members only, no AI attribution (AGENTS.md); code changes delivered as patches | Team rule |
+| 18 Dec | DeepLIFT-Rescale as the gradient-path method (not Integrated Gradients) | One backward pass, exact on ReLU networks (summation-to-delta), comparable on ASA's game |
+| 22 Dec | Shapley Flow computed exactly (closed form over the parts), not by sampling | Five parts make it exact at little cost; checked against the authors' brute force |
+| 22 Dec | ASA, Shapley Flow and DeepLIFT presented as three levels of one explanation, not an ensemble or average | Averaging explanations is not new (Rieger & Hansen 2019; Bhatt et al., IJCAI 2020); the levels answer different questions and Flow sums to ASA |
+| 23 Dec | A2LC not implemented | It flips class tags of SAM masks, while our errors are boundaries; out of scope for the time |
+| 23 Dec | Blind labels drawn by one annotator; `30` reported as a negative result | Time; no explanation score beat the margin |
+| 23 Dec | Robust ResNet-50 (Salman et al., NeurIPS 2020) and torchvision ResNet-50 added | Separates robust training from architecture (2 × 2) |
+| 24 Dec | p2r explains the ResNets on p2c's probe images (`SAME_IMAGES_AS`), 48 of 62 | Comparable images across the five models; rvit / cvit / attn not rerun |
+| 25 Dec | SAM dropped after the first comparison | SAM 2.1 gives no gain; SAM 3 fails on eye parts |
 
 ---
 
@@ -364,6 +520,15 @@ An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezi
 - **No robust model.** Adversarial training was tried twice without success (section 4.10); the only defence result is a detector, and it is not robust to adaptive attacks (section 4.11). An attack that also keeps the explanation still was not tested.
 - **Detector on two models, one seed, one squeezer setting** (JPEG quality 75, 4-bit depth, 10-step attacks); the PASA-style baseline uses ASA in place of PASA's integrated gradients.
 - 8 × 8 explanation maps are coarse (one cell ≈ 32 px); ASA uses pixel-level part hiding to compensate.
+- **Phase 2 (25 Dec):**
+    - One seed for each of the four phase 2 models; robust-vs-normal and CNN-vs-ViT differences are "on this run".
+    - The robust ViT has 9 of 12 blocks frozen and the robust ResNet stages 1–3: robustness is that of the ImageNet features after partial fine-tuning; fully fine-tuned robust models were not trained.
+    - AutoAttack not run; robustness rests on PGD with the masking check (steps, restarts, budget grid, gradient statistics) and on transfer.
+    - Blind labels: 36 images, one annotator; no inter-annotator agreement yet.
+    - ASA on 48–62 images per model (images correct for all compared models); masking check on 100, transfer on 300.
+    - DeepLIFT is not exact on the ViTs (60–90 % gap); pixel-level claims on ViTs rest on it only qualitatively.
+    - Still single-dataset (UBIPr not run); the data licence and privacy items above still apply.
+    - **The repository was readable without credentials on 25 Dec** (anonymous clone worked) and still contains `src/generated_masks.zip`; make it private again.
 
 ---
 
@@ -383,16 +548,28 @@ An attack built through JPEG passes the JPEG-based ASA detector. Feature Squeezi
 | Adversarial fine-tuning, runs 1 and 2 | notebook 5 (account B), 2–3 Dec | 968967e + `25` carried in the notebook |
 | Detector pilot | CPU, notebook 3's `rows_asa_*.csv`, 3 Dec | `pilot.py` |
 | Detector | notebook 7 (account A), 3 Dec; analysis rerun on CPU from `probes_*.csv` | 968967e + `26`, `27` carried in the notebook |
+| Robust / normal ViT weights, parity | phase 2 notebook 1, 16 Dec | 130ae97 |
+| `rvit`, `cvit` trained and evaluated | phase 2 notebook 1, 16–17 Dec | 130ae97 |
+| Masking check (ViTs), 3 × 3 transfer, ASA (p2), + DeepLIFT (p2b) | phase 2 notebook 2, 18–19 Dec | 417779e, d88d7aa, 8650542 |
+| ASA + DeepLIFT + Shapley Flow on rvit, cvit, attn (p2c) | phase 2 notebook 2, 22–23 Dec | 21793a2 |
+| Explanation-based warning | CPU, p2c's `rows_asa_p2c_rvit.csv` | 5949897 |
+| Blind labels, DeepLabV3 / SAM 2.1 / SAM 3 comparison | `phase2-sam-masks.ipynb`, 23 Dec; labels in a private Kaggle dataset (`blind-labels`) | 04bd731 |
+| Robust / normal ResNet-50 weights, parity, training | phase 2 notebook 1 ("ViT and CNN (phase 2 check)"), 23–24 Dec | 04bd731 |
+| Masking check (ResNets), 5 × 5 transfer, ASA + DeepLIFT + Flow on ResNets (p2r) | phase 2 notebook 2, 24 Dec | 04bd731 |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
 ---
 
-## 8. Next steps (to 5 Dec)
+## 8. Next steps (from 25 Dec)
 
-Every experiment has run; nothing else needs a GPU.
+Phase 1's list (to 5 Dec) is done or carried over below.
 
-1. Commit `25`, `26`, `27` (with the tie-breaking fix), notebooks 1–7 and this record; delete `src/generated_masks.zip` and the Phase 0 files; update AGENTS.md; make the repository private.
-2. Collect all outputs (notebook 4's `results.zip`; the Output folders of notebooks 1–3, 5 and 7; `detection.csv`, `tpr_differences.csv`) in one private results folder.
-3. Write one sentence per claim for the paper, from sections 4.2–4.11.
-4. Optional, 20 min of GPU: base paper's model P3 with `--max-frame 1009`, for a like-for-like comparison with section 4.8.
+1. Merge `phase2` into `main` (pull request; CI must pass); make the repository private; remove `src/generated_masks.zip`.
+2. **UBIPr** (second dataset; public, CC BY-NC-SA 4.0): private Kaggle dataset, loader, train and evaluate the four phase 2 models, ASA on a subset.
+3. **Part-restricted attacks** (perturbation only on skin, iris or sclera + lid, plus equal-area patches) and mask stability under attack: tests whether ASA's part shares predict where attacks work.
+4. Second annotator on the 36 blind images (inter-annotator IoU); erode / dilate sensitivity of ASA.
+5. AutoAttack on `rvit` and `rcnn`; a second seed for both.
+6. Supervisor's suggestion: Swin (a robust Swin exists in RobustBench) and / or DINOv2 / DINOv3 (no robust version): decide against items 2–5 and the GPU quota.
+7. Venue: journal (handoff plan: IEEE T-BIOM or Neurocomputing, submit 5–10 Apr 2027) or conference; decide with the supervisor.
+8. Paper figures from existing files (no GPU): the 2 × 2 robustness table, the transfer heat-map, the three-level explanation figure.

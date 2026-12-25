@@ -159,6 +159,22 @@ Columns of rows_asa_<tag>.csv (one row per image x condition x baseline x target
   int_<g>__<h>         Shapley interaction index of the pair (g, h)
   value_<k>            the coalition values (k = bitmask of kept groups, bit p = group p)
   mass_<src>_<g>       part masses of src = layercam, eigencam, attention
+  mass_deeplift_<g>    (--deeplift) DeepLIFT-Rescale contributions summed over group g, reference = ASA's
+                       empty-coalition image of the row's baseline, oriented like phi (src/xai/shapley.
+                       oriented_phi), so 23 compares them with phi as it compares the CAM masses;
+                       dl_rest the sum outside the groups, dl_total the sum over all pixels, dl_delta
+                       score(x) - score(reference) with the best other class fixed at x, dl_gap
+                       dl_total - dl_delta (summation-to-delta; 0 only where every nonlinearity has a
+                       DeepLIFT rule), dl_rel_gap |dl_gap| / |dl_delta|
+  flow_<g>__<r>        (--flow) Shapley Flow (src/xai/shapley_flow.py; Wang, Wiens and Lundberg 2021) of the
+                       edge part g -> region r on the graph parts -> feature-grid regions (+ the ViT class
+                       token, r = cls) -> score: the part of g's effect on the score that reaches it through
+                       the features of r's cells (cells grouped by the part covering most of their
+                       pixels; rest = cells no group covers). sum over r = phi_g, sum over g and r =
+                       v_full - v_empty; exact (no sampling). flow_cells_<r> cells per region, flow_phi_gap
+                       max |sum over r of flow_<g>__<r> - phi_g| (head recomputed from cached features vs the
+                       full model), flow_states head evaluations. Only on --flow-baselines and
+                       --flow-conditions (NaN elsewhere)
   receipt_<g>          the parts model's receipt (units of --score; NaN for a group the
                        model has no part for)
   receipt_sum          sum of the receipt over all of the model's parts (= v_full); the masses and the
@@ -168,7 +184,7 @@ Columns of rows_asa_<tag>.csv (one row per image x condition x baseline x target
                        hidden; lower = it gets there sooner) when the present groups are hidden
                        in the order of src = asa (this row's phi, largest share of
                        v_full - v_empty first; it is computed on the same game, which favours
-                       it), layercam, eigencam, attention, receipt (highest first), or random
+                       it), layercam, eigencam, attention, receipt, deeplift (highest first), or random
                        (one seeded permutation per image, the same in every condition)
   n_forward            coalition images of this image and condition that went through the
                        model for ASA (all baselines)
@@ -261,6 +277,8 @@ from src.attacks.whitebox import fgsm, pgd  # noqa: E402
 from src.defences.inference import DEFENCE_REGISTRY, make_defence  # noqa: E402
 from src.models.arcface_inference import find_feature_layer, load_checkpoint, predict_logits  # noqa: E402
 from src.xai.attribution import XAI_REGISTRY  # noqa: E402
+from src.xai.deeplift import deeplift as deeplift_maps, part_sums as deeplift_part_sums  # noqa: E402
+from src.xai.shapley_flow import CLS as FLOW_CLS, REST as FLOW_REST, shapley_flow  # noqa: E402
 from src.xai.seg_masks import load_mask_file  # noqa: E402
 from src.xai.part_baselines import (DEFAULT_PART_SAMPLES, DEFAULT_PATCH, DEFAULT_PIXEL_SAMPLES,  # noqa: E402
                                     ESTIMATORS, LIME_ALPHA, LIME_KERNEL_WIDTH, aggregate_to_parts, design,
@@ -270,7 +288,7 @@ from src.xai.shapley import (DEFAULT_GROUPS, DEFAULT_WORKERS, METHODS, asa_order
                              coalition_images, deletion_from_values, exact_shapley, format_groups, group_masks,
                              groups_from_config, model_outputs, normalise_groups, order_from_scores,
                              oriented_phi, parse_groups, part_masses, score_values, shapley_interactions,
-                             shift_part)
+                             shift_part, coalition_keep, hide)
 
 from src.models.anatomy_model import attention_maps, model_arch, part_names, part_receipt  # noqa: E402
 
@@ -290,6 +308,7 @@ ATTACKS = ("fgsm", "pgd", "aas_pgd", "bpda_pgd")
 NON_ADAPTIVE = ("fgsm", "pgd", "aas_pgd")      # computed on the undefended model; the image meets every defence
 SCORES = ("margin", "logit")
 SOURCES = ("asa", "layercam", "eigencam", "attention", "receipt", "random")
+DEEPLIFT_COLUMNS = ("dl_rest", "dl_total", "dl_delta", "dl_gap", "dl_rel_gap")
 CONDITIONS = ("clean", "noise", "attack", "defence_on_clean", "noise+defence", "attack+defence")
 TARGET_KINDS = {"true": "true_class", "pred": "adv_class", "genuine": "genuine", "impostor": "impostor"}
 VERIF_TARGETS = ("genuine", "impostor")
@@ -491,8 +510,10 @@ class Context:
                  cams, target_layer, capabilities, receipt_index, asa_batch_size, seed, workers=1,
                  part_estimators=(), part_samples=DEFAULT_PART_SAMPLES, part_methods=None, pixel_estimators=(),
                  pixel_samples=DEFAULT_PIXEL_SAMPLES, patch=DEFAULT_PATCH, pixel_conditions=(), pixel_methods=(),
-                 templates=None, verif_conditions=()):
+                 templates=None, verif_conditions=(), deeplift=False, flow_baselines=(), flow_conditions=()):
         self.model, self.clean, self.labels, self.base_rows = model, clean, labels, base_rows
+        self.deeplift = deeplift
+        self.flow_baselines, self.flow_conditions = list(flow_baselines), set(flow_conditions)
         self.groups, self.names = groups, [name for name, _ in groups]
         self.baselines, self.score, self.cams, self.target_layer = baselines, score, cams, target_layer
         self.capabilities, self.receipt_index, self.asa_batch_size = capabilities, receipt_index, asa_batch_size
@@ -554,13 +575,21 @@ class Context:
         self.methods = (["asa"] + [f"{e}_parts" for e in self.part_estimators]
                         + [f"{e}_pixels" for e in self.pixel_estimators] + list(cams)
                         + (["attention"] if capabilities["attention"] else [])
-                        + (["receipt"] if capabilities["receipt"] else []))
+                        + (["receipt"] if capabilities["receipt"] else [])
+                        + (["deeplift"] if deeplift else [])
+                        + (["flow"] if self.flow_baselines else []))
         n = self.names
         optional = [f"mass_{s}_{g}" for s in list(cams) + (["attention"] if capabilities["attention"] else [])
                     for g in n]
         if capabilities["receipt"]:
             optional += [f"receipt_{g}" for g in n] + ["receipt_sum"]
         optional += [f"del_auc_{s}" for s in SOURCES if s in ("asa", "random") or s in maps]
+        if deeplift:
+            optional += [f"mass_deeplift_{g}" for g in n] + list(DEEPLIFT_COLUMNS) + ["del_auc_deeplift"]
+        if self.flow_baselines:
+            regions = n + [FLOW_REST, FLOW_CLS]
+            optional += [f"flow_{g}__{r}" for g in n for r in regions] + [f"flow_cells_{r}" for r in regions]
+            optional += list(FLOW_COLUMNS)
         optional += [f"{e}_{kind}_{g}" for kind, ests in (("parts", self.part_estimators),
                                                           ("pixels", self.pixel_estimators))
                      for e in ests for g in n]
@@ -609,6 +638,71 @@ def js_columns(ctx, maps):
     return {f"js_{a}__{b}": v for (a, b), v in js.items()}
 
 
+def deeplift_results(ctx, images, targets, times):
+    """DeepLIFT (src/xai/deeplift.py) of every class target and hiding baseline: (target, baseline) -> result.
+
+    The reference of an image is ASA's empty-coalition image of the baseline (every group hidden, the
+    pixels outside the groups kept), so DeepLIFT splits the same difference v(full) - v(empty) as phi."""
+    out = {}
+    per_image = 1.0 / max(len(images), 1)
+    for baseline in ctx.baselines:
+        refs = np.stack([hide(images[i], coalition_keep(ctx.masks[i], 0), baseline) for i in range(len(images))])
+        for target, class_idx in targets.items():
+            start = time.perf_counter()
+            out[(target, baseline)] = deeplift_maps(ctx.model, images, refs, class_idx)
+            seconds = (time.perf_counter() - start) * per_image
+            times.setdefault(target, {})
+            times[target]["deeplift"] = times[target].get("deeplift", 0.0) + seconds / len(ctx.baselines)
+    return out
+
+
+def deeplift_columns(res, i, masks, names, values, present):
+    """Row columns of image *i* from one DeepLIFT result: part sums oriented like phi (mass_deeplift_<g>; the
+    convention 23 compares with oriented phi), the sum outside the groups, the summation-to-delta gap, and the
+    deletion AUC of the DeepLIFT order on the ASA game's values."""
+    sums, rest = deeplift_part_sums(res["maps"][i], masks)
+    oriented = oriented_phi(sums, values[-1], values[0])
+    order = order_from_scores(oriented, present)
+    delta = float(res["delta"][i])
+    return {**{f"mass_deeplift_{g}": float(v) for g, v in zip(names, oriented)},
+            "dl_rest": rest, "dl_total": float(res["total"][i]), "dl_delta": delta, "dl_gap": float(res["gap"][i]),
+            "dl_rel_gap": float(abs(res["gap"][i]) / abs(delta)) if abs(delta) > 1e-9 else float("nan"),
+            "del_auc_deeplift": float("nan") if order is None else deletion_from_values(values, order)["auc"]}
+
+
+FLOW_COLUMNS = ("flow_phi_gap", "flow_states")
+
+
+def flow_results(ctx, image, i, class_targets, cache, timings):
+    """Shapley Flow of image *i* for every flow baseline and class target: (target, baseline) -> result."""
+    out = {}
+    for baseline in ctx.flow_baselines:
+        start = time.perf_counter()
+        res = shapley_flow(ctx.model, image, ctx.masks[i], ctx.names, class_targets, baseline, ctx.score,
+                           cache, ctx.asa_batch_size, workers=ctx.workers)
+        seconds = time.perf_counter() - start
+        timings["flow"] = timings.get("flow", 0.0) + seconds
+        ctx.n_forward_by["flow"] += res["n_images"]
+        ctx.n_forward_by["flow_head"] += res["n_states"]
+        for target in class_targets:
+            out[(target, baseline)] = (res, seconds / max(len(class_targets), 1))
+    return out
+
+
+def flow_columns(res, seconds, target, names, phi):
+    """Row columns of one Shapley Flow result (see the module docstring for the column meanings)."""
+    credit = res["credit"][target]
+    cols = {}
+    for j, node in enumerate(res["nodes"]):
+        cols[f"flow_cells_{node}"] = res["cells"][j]
+        for p, g in enumerate(names):
+            cols[f"flow_{g}__{node}"] = float(credit[p, j])
+    cols["flow_phi_gap"] = float(np.max(np.abs(credit.sum(axis=1) - np.asarray(phi)))) if len(names) else 0.0
+    cols["flow_states"] = res["n_states"]
+    cols["time_flow"], cols["nfwd_flow"] = seconds, res["n_images"]
+    return cols
+
+
 def condition_rows(ctx, images, info, extra=None, timings=None):
     """Rows of one condition: every image x baseline x target. Returns (rows, predictions).
 
@@ -628,12 +722,14 @@ def condition_rows(ctx, images, info, extra=None, timings=None):
     expl = explanations(ctx.model, images, targets, ctx.cams, ctx.target_layer, ctx.capabilities, ctx.receipt_index,
                         logits, ctx.score, expl_times)
     timings["explanations"] = timings.get("explanations", 0.0) + time.perf_counter() - start
+    dl = deeplift_results(ctx, images, targets, expl_times) if ctx.deeplift else {}
 
     diff = (images - ctx.clean).reshape(len(images), -1)
     linf, l2 = np.abs(diff).max(axis=1), np.sqrt((diff ** 2).sum(axis=1))
     verif_here = info["condition"] in ctx.verif_conditions
     pixels_here = info["condition"] in ctx.pixel_conditions
     kinds = ["logits"] + (["embedding"] if verif_here else [])
+    flow_here = bool(ctx.flow_baselines) and info["condition"] in ctx.flow_conditions
     names, rows = ctx.names, []
     for i in range(len(images)):
         start = time.perf_counter()
@@ -664,6 +760,10 @@ def condition_rows(ctx, images, info, extra=None, timings=None):
                     sampled[(b, "pixels", est)] = (out, nf, time.perf_counter() - t)
                     ctx.n_forward_by[f"{est}_pixels"] += nf
         timings["sampling_baselines"] = timings.get("sampling_baselines", 0.0) + time.perf_counter() - start
+        flows = {}
+        if flow_here:
+            class_targets = {t: int(c[i]) for t, c in targets.items() if t == "true" or flipped[i]}
+            flows = flow_results(ctx, images[i], i, class_targets, cache, timings)
 
         common = {**ctx.base_rows[i], **info, "pred_idx": int(pred[i]), "correct": bool(not flipped[i]),
                   "margin_true": float(margin_true[i]), "pert_linf": float(linf[i]), "pert_l2": float(l2[i])}
@@ -707,6 +807,10 @@ def condition_rows(ctx, images, info, extra=None, timings=None):
                         order = orders[src]
                         row[f"del_auc_{src}"] = (float("nan") if order is None
                                                  else deletion_from_values(values, order)["auc"])
+                if (target, baseline) in dl:
+                    row.update(deeplift_columns(dl[(target, baseline)], i, ctx.masks[i], names, values, present))
+                if (target, baseline) in flows:
+                    row.update(flow_columns(*flows[(target, baseline)], target, names, phi))
                 maps = {"asa": game_map(phi, values[-1], values[0], ctx.player_maps[i]), **native}
                 if "receipt" in scores:
                     maps["receipt"] = player_value_map(scores["receipt"], ctx.player_maps[i])
@@ -1056,6 +1160,18 @@ def main(argv=None):
     ap.add_argument("--score", default="margin", choices=SCORES,
                     help="margin (target logit minus the best other margin-free logit) or logit")
     ap.add_argument("--cams", default="layercam,eigencam", help="CAMs for part masses ('none' skips them)")
+    ap.add_argument("--deeplift", action="store_true",
+                    help="also DeepLIFT-Rescale (src/xai/deeplift.py) with ASA's empty-coalition image as the "
+                         "reference: mass_deeplift_<g> (part sums, oriented like phi), dl_* (summation-to-delta "
+                         "gap) and del_auc_deeplift on every class-target row")
+    ap.add_argument("--flow", action="store_true",
+                    help="also Shapley Flow (src/xai/shapley_flow.py) on parts -> feature-grid regions (+ class "
+                         "token) -> score: flow_<g>__<r> on the class-target rows of --flow-baselines and "
+                         "--flow-conditions")
+    ap.add_argument("--flow-baselines", default="blur",
+                    help="hiding baselines that get Shapley Flow (each of --baselines; default blur)")
+    ap.add_argument("--flow-conditions", default=",".join(CONDITIONS),
+                    help="conditions that get Shapley Flow (default: all)")
     ap.add_argument("--target-layer", default=None,
                     help="layer the CAMs explain (default: the last 4-D activation, block14_sepconv2_act)")
     ap.add_argument("--part-baselines", default="kernelshap,lime",
@@ -1135,6 +1251,14 @@ def main(argv=None):
         for name in values:
             if name not in CONDITIONS:
                 ap.error(f"{flag}: unknown condition {name!r}; choose from {list(CONDITIONS)}")
+    flow_baselines = split_list(args.flow_baselines) if args.flow else []
+    flow_conditions = split_list(args.flow_conditions) if args.flow else []
+    for name in flow_baselines:
+        if name not in baselines:
+            ap.error(f"--flow-baselines {name!r} is not one of --baselines {baselines}")
+    for name in flow_conditions:
+        if name not in CONDITIONS:
+            ap.error(f"--flow-conditions: unknown condition {name!r}; choose from {list(CONDITIONS)}")
     part_hiding = baselines if args.baseline_hiding is None else split_list(args.baseline_hiding)
     for name in part_hiding:
         if name not in baselines:
@@ -1337,7 +1461,8 @@ def main(argv=None):
                       pixel_estimators=pixel_estimators, pixel_samples=args.pixel_samples, patch=args.patch_size,
                       pixel_conditions=pixel_conditions, pixel_methods=pixel_hiding,
                       templates=batch_templates(templates, start, len(batch), args.data_root),
-                      verif_conditions=verif_conditions)
+                      verif_conditions=verif_conditions, deeplift=args.deeplift,
+                      flow_baselines=flow_baselines, flow_conditions=flow_conditions)
         if len(batch) not in warmed:
             warmup_seconds += warm_up(ctx, coalitions=not warmed)
             warmed.add(len(batch))
@@ -1391,6 +1516,18 @@ def main(argv=None):
                "noise": "epsilon * sign(uniform(-1, 1)) from numpy default_rng(seed), rounded to 8 bits (as in 05)",
                "defences": {d: {"quality": p} if d == "jpeg" else {"bits": p} for d, (_, p) in defences.items()},
                "baselines": baselines, "score": args.score, "cams": cams, "cam_layer": target_layer,
+               "deeplift": ({"rule": "rescale; gradient through ops without a rule; ArcFace head as one block",
+                             "reference": "ASA's empty-coalition image of each hiding baseline",
+                             "median_rel_gap": float(np.nanmedian(rows.dl_rel_gap)) if "dl_rel_gap" in rows else None}
+                            if args.deeplift else None),
+               "shapley_flow": ({"graph": "present part groups -> feature-grid regions (cells grouped by the part "
+                                 "covering most of their pixels; rest = no group) + class token (ViT) -> score",
+                                 "computation": "exact: sum over S of Shapley weight x Shapley value of each region "
+                                                "in the game of switching the regions from S to S + {i}",
+                                 "baselines": flow_baselines, "conditions": flow_conditions,
+                                 "max_phi_gap": float(np.nanmax(rows.flow_phi_gap)) if "flow_phi_gap" in rows
+                                 else None}
+                                if args.flow else None),
                "anatomy": capabilities, "targets": "true class; predicted class where it differs (not clean)" + (
                    "; genuine and impostor templates (score verif) on " + ", ".join(verif_conditions)
                    if args.verif_pairs else ""),
