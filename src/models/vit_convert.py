@@ -1,10 +1,11 @@
 """
 src/models/vit_convert.py
 
-PyTorch side of the ViT and ResNet ports (no TensorFlow here): build the torch reference model of a preset of
-``src/models/vit.py`` or ``src/models/resnet.py``, fetch the real weights (RobustBench, timm or torchvision),
-and export the ``state_dict`` as .npz for :func:`src.models.vit.load_vit_weights` (timm keys) or
-:func:`src.models.resnet.load_resnet_weights` (torchvision keys).
+PyTorch side of the ViT, ResNet and Swin ports (no TensorFlow here): build the torch reference model of a preset
+of ``src/models/vit.py``, ``src/models/resnet.py`` or ``src/models/swin.py``, fetch the real weights (RobustBench,
+timm or torchvision), and export the ``state_dict`` as .npz for :func:`src.models.vit.load_vit_weights` (timm
+keys), :func:`src.models.resnet.load_resnet_weights` (torchvision keys) or :func:`src.models.swin.load_swin_weights`
+(timm keys).
 
 ``ConvBlock`` is copied from RobustBench (robustbench/model_zoo/architectures/convstem_models.py,
 MIT licence, Copyright (c) 2020 Francesco Croce, Maksym Andriushchenko, Vikash Sehwag), which in turn
@@ -19,15 +20,22 @@ SOURCES = {
     "clean": "timm:deit_small_patch16_224",                       # preset vit_s_patch
     "robust_r50": "robustbench:Salman2020Do_R50",                  # preset resnet50 (l_inf 4/255, NeurIPS 2020)
     "clean_r50": "torchvision:resnet50",                           # preset resnet50 (IMAGENET1K_V1)
+    "robust_swin": "robustbench:Liu2023Comprehensive_Swin-B",       # preset swin_b (ARES, l_inf 4/255)
+    "clean_swin": "timm:swin_base_patch4_window7_224.ms_in1k",      # preset swin_b (ImageNet-1k only, as the robust)
 }
 PRESET_OF_SOURCE = {SOURCES["robust"]: "vit_s_convstem", SOURCES["clean"]: "vit_s_patch",
-                    SOURCES["robust_r50"]: "resnet50", SOURCES["clean_r50"]: "resnet50"}
+                    SOURCES["robust_r50"]: "resnet50", SOURCES["clean_r50"]: "resnet50",
+                    SOURCES["robust_swin"]: "swin_b", SOURCES["clean_swin"]: "swin_b"}
 RESNET_PRESETS = ("resnet50", "resnet_tiny_test")
+SWIN_PRESETS = ("swin_b", "swin_tiny_test")
 
 
 def family(preset):
-    """"rn" for the ResNet presets of src/models/resnet.py, else "vit" (also the file prefix of 28)."""
-    return "rn" if preset in RESNET_PRESETS else "vit"
+    """"rn" for the ResNet presets of src/models/resnet.py, "swin" for src/models/swin.py, else "vit" (also the
+    file prefix of 28)."""
+    if preset in RESNET_PRESETS:
+        return "rn"
+    return "swin" if preset in SWIN_PRESETS else "vit"
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
@@ -86,6 +94,18 @@ def torch_reference(preset, pretrained_timm=False):
     ``load_vit_weights`` expects.
     """
     torch = _torch()
+    if preset in SWIN_PRESETS:
+        from timm.models.swin_transformer import SwinTransformer
+        cfg = {"swin_b": dict(embed_dim=128, depths=(2, 2, 18, 2), num_heads=(4, 8, 16, 32)),
+               "swin_tiny_test": dict(embed_dim=32, depths=(2, 2, 2, 2), num_heads=(1, 2, 4, 8))}[preset]
+        torch.manual_seed(0)
+        model = SwinTransformer(img_size=224, patch_size=4, window_size=7,
+                                num_classes=1000 if preset == "swin_b" else 10, **cfg)
+        with torch.no_grad():                             # timm starts the bias tables near zero: make them count
+            for name, param in model.named_parameters():
+                if name.endswith("relative_position_bias_table"):
+                    param.normal_(0, 0.5)
+        return model.eval()
     if preset in RESNET_PRESETS:
         from torchvision.models import resnet50
         from torchvision.models.resnet import Bottleneck, ResNet

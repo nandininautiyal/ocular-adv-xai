@@ -68,6 +68,8 @@ def find_feature_layer(model):
         return "vit_token_grid"
     if "rn_features" in names:                 # phase 2 ResNet-50: last stage after its ReLU, 8 x 8 x 2048
         return "rn_features"
+    if "swin_features" in names:               # phase 2 Swin: last stage after the final LayerNorm, 7 x 7
+        return "swin_features"
 
     last = None
     for layer in model.layers:

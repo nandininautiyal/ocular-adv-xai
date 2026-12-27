@@ -146,6 +146,7 @@ sys.path.insert(0, REPO)
 from src.data.masked_generator import MODES, MaskedDataGen, MaskTable, MissingMasksError  # noqa: E402
 from src.models.vit import VIT_ARCHS, vit_settings  # noqa: E402
 from src.models.resnet import RESNET_ARCHS, resnet_settings  # noqa: E402
+from src.models.swin import SWIN_ARCHS, swin_settings  # noqa: E402
 from src.models.anatomy_model import (ARCHS, CUSTOM_OBJECTS, MASK_ARCHS, MASK_LOSS_ARCHS,  # noqa: E402
                                       anatomy_settings, build_anatomy_model, feature_grid, make_trainer)
 from src.models.recognition_model import ArcFace, CustomDataGen, build_model, load_cfg  # noqa: E402,F401
@@ -653,8 +654,15 @@ def main():
 
     cfg = load_cfg(args.cfg)
     cfg["model"]["n_classes"] = args.n_classes
-    if args.backbone_weights and args.arch not in VIT_ARCHS + RESNET_ARCHS:
-        ap.error(f"--backbone-weights is used only by --arch {', '.join(VIT_ARCHS + RESNET_ARCHS)}")
+    if args.backbone_weights and args.arch not in VIT_ARCHS + RESNET_ARCHS + SWIN_ARCHS:
+        ap.error(f"--backbone-weights is used only by --arch {', '.join(VIT_ARCHS + RESNET_ARCHS + SWIN_ARCHS)}")
+    if args.arch in SWIN_ARCHS:                   # the effective Swin settings go into the run record's cfg
+        cfg["swin"] = swin_settings(cfg)[0]
+        if args.backbone_weights:
+            cfg["swin"]["weights"] = os.path.abspath(args.backbone_weights)
+        if cfg["swin"].get("weights"):
+            cfg["swin"]["weights_sha256"] = file_sha256(cfg["swin"]["weights"])
+        print("Swin settings:", cfg["swin"])
     if args.arch in RESNET_ARCHS:                 # the effective ResNet settings go into the run record's cfg
         cfg["resnet"] = resnet_settings(cfg)[0]
         if args.backbone_weights:

@@ -2,7 +2,7 @@
 src/xai/deeplift.py
 
 DeepLIFT (Shrikumar, Greenside & Kundaje, ICML 2017) for the recognition models of this repo (the
-Xception heads of phase 1 and the ViTs of phase 2), on the margin-free ArcFace score.
+Xception heads of phase 1, and the ResNets, ViTs and Swins of phase 2), on the margin-free ArcFace score.
 
 What it computes
 ----------------
@@ -154,14 +154,30 @@ class DLTransformerBlock(tf.keras.layers.Layer):
         return xx + b.fc2(rescale(lambda z: tf.nn.gelu(z, approximate=False), b.fc1(b.norm2(xx))))
 
 
+class DLSwinBlock(tf.keras.layers.Layer):
+    """src/models/swin.SwinBlock under DeepLIFT: the block's own forward pass (same weights), with its GELU by
+    the Rescale rule; LayerNorm and the (shifted) window attention keep their gradient."""
+
+    def __init__(self, block, **kwargs):
+        super().__init__(**kwargs)
+        self.block = block
+
+    def call(self, xx):
+        return self.block.forward(xx, lambda z: rescale(lambda u: tf.nn.gelu(u, approximate=False), z))
+
+
 def _wrap(layer, report):
     """clone_function of :func:`deeplift_model`: the layer itself, or its DeepLIFT wrapper."""
+    from src.models.swin import SwinBlock
     from src.models.vit import TransformerBlock
     if isinstance(layer, tf.keras.layers.InputLayer):
         return layer.__class__.from_config(layer.get_config())
     if isinstance(layer, TransformerBlock):
         report["transformer_blocks"] += 1
         return DLTransformerBlock(layer, name=f"dl_{layer.name}")
+    if isinstance(layer, SwinBlock):
+        report["transformer_blocks"] += 1
+        return DLSwinBlock(layer, name=f"dl_{layer.name}")
     if isinstance(layer, tf.keras.layers.Activation):
         fn = _activation_fn(layer)
         if fn is None:

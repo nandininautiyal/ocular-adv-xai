@@ -58,8 +58,10 @@ from src.models.resnet import (FEATURE_LAYER as RESNET_FEATURE_LAYER, RESNET_ARC
                                load_resnet_weights, resnet_backbone, resnet_settings)
 from src.models.vit import (TOKEN_GRID_LAYER, VIT_ARCHS, VIT_CUSTOM_OBJECTS, freeze as freeze_vit,
                             load_vit_weights, vit_backbone, vit_settings)
+from src.models.swin import (FEATURE_LAYER as SWIN_FEATURE_LAYER, SWIN_ARCHS, SWIN_CUSTOM_OBJECTS,  # noqa: E501
+                             freeze as freeze_swin, load_swin_weights, swin_backbone, swin_settings)
 
-ARCHS = ("baseline", "gap", "attn", "attn_mask", "parts", "attnet_gate") + VIT_ARCHS + RESNET_ARCHS
+ARCHS = ("baseline", "gap", "attn", "attn_mask", "parts", "attnet_gate") + VIT_ARCHS + RESNET_ARCHS + SWIN_ARCHS
 MASK_LOSS_ARCHS = ("attn_mask", "parts")           # trained with the mask loss (MaskTrainer)
 MASK_ARCHS = ("attn_mask", "parts", "attnet_gate")  # need a masks file to train
 FEATURE_LAYER = "block14_sepconv2_act"
@@ -301,7 +303,7 @@ class FixedRegion(tf.keras.layers.Layer):
 
 CUSTOM_OBJECTS = {"ArcFace": ArcFace, "AttentionPool": AttentionPool, "PartEmbedding": PartEmbedding,
                   "SumParts": SumParts, "RegionGate": RegionGate, "FixedRegion": FixedRegion,
-                  **VIT_CUSTOM_OBJECTS}
+                  **VIT_CUSTOM_OBJECTS, **SWIN_CUSTOM_OBJECTS}
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +359,8 @@ def build_anatomy_model(cfg, arch):
         return _build_vit_model(cfg, arch)
     if arch in RESNET_ARCHS:
         return _build_resnet_model(cfg, arch)
+    if arch in SWIN_ARCHS:
+        return _build_swin_model(cfg, arch)
     settings = anatomy_settings(cfg)
     n_classes, units = int(cfg["model"]["n_classes"]), int(cfg["model"]["dense_units"])
     image, features = _backbone(cfg)
@@ -455,6 +459,34 @@ def _build_resnet_model(cfg, arch):
     return model
 
 
+def _build_swin_model(cfg, arch):
+    """Phase 2, third pair: timm-equivalent Swin (src/models/swin.py, ``cfg["swin"]``) with the ``gap`` head:
+    GlobalAveragePooling over the 7 x 7 final grid -> Dense(dense_units, ReLU) -> Dropout(0.5) -> ArcFace. Weights
+    from ``cfg["swin"]["weights"]`` (swin_<name>.npz of script 28); the patch embedding and the first
+    ``freeze_stages`` stages are frozen. Compiled like the other archs."""
+    ssettings, _ = swin_settings(cfg)
+    n_classes, units = int(cfg["model"]["n_classes"]), int(cfg["model"]["dense_units"])
+    image, features = swin_backbone(cfg)
+    label = tf.keras.Input((n_classes,), name="label")
+    x = tf.keras.layers.GlobalAveragePooling2D(name="head_gap")(features)
+    x = tf.keras.layers.Dense(units, activation="relu", name="head_dense")(x)
+    x = tf.keras.layers.Dropout(0.5, name="head_dropout")(x)
+    output = ArcFace(n_classes=n_classes, s=cfg["arcface"]["scale"], m=cfg["arcface"]["margin"],
+                     name="arcface")([x, label])
+    model = tf.keras.Model(inputs=[image, label], outputs=output, name=f"anatomy_{arch}")
+    if ssettings.get("weights"):
+        report = load_swin_weights(model, ssettings["weights"])
+        print(f"Swin weights ({ssettings['preset']}) from {ssettings['weights']}: {report['layers_set']} layers, "
+              f"{report['values_set']:,} values")
+    elif not (ssettings["allow_random_init"] or ssettings["preset"] == "swin_tiny_test"):
+        raise ValueError(f"no Swin weights for preset {ssettings['preset']}: set swin.weights "
+                         "(03 --backbone-weights) to the swin_<name>.npz of scripts/28_convert_vit_weights.py")
+    freeze_swin(model, ssettings["freeze_stages"])
+    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=cfg["training"]["learning_rate"]),
+                  loss=tf.keras.losses.CategoricalCrossentropy(), metrics=["accuracy"])
+    return model
+
+
 def model_arch(model):
     """Arch name of a model built here (from its name, else its layers); ``baseline`` otherwise."""
     name = getattr(model, "name", "")
@@ -465,6 +497,8 @@ def model_arch(model):
         return "vit_attn" if "attention_pool" in names else "vit_cls"
     if RESNET_FEATURE_LAYER in names:
         return "rn_gap"
+    if SWIN_FEATURE_LAYER in names:
+        return "swin_gap"
     for layer_name, arch in (("region_gate", "attnet_gate"), ("part_embedding", "parts"),
                              ("attention_pool", "attn"), ("head_gap", "gap")):
         if layer_name in names:
@@ -485,9 +519,11 @@ def attention_n_maps(model):
 
 
 def feature_grid(model):
-    """(H, W) of the CAM feature map (8 x 8 for Xception, 16 x 16 tokens for the ViTs, at 256 x 256)."""
+    """(H, W) of the CAM feature map (8 x 8 for Xception and the ResNet, 16 x 16 tokens for the ViTs, 7 x 7 for
+    the Swin, at 256 x 256)."""
     names = {layer.name for layer in model.layers}
-    layer = TOKEN_GRID_LAYER if TOKEN_GRID_LAYER in names else FEATURE_LAYER
+    layer = next((n for n in (TOKEN_GRID_LAYER, RESNET_FEATURE_LAYER, SWIN_FEATURE_LAYER) if n in names),
+                 FEATURE_LAYER)
     return tuple(int(d) for d in model.get_layer(layer).output.shape[1:3])
 
 

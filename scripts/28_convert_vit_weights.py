@@ -21,6 +21,10 @@ ResNet-50 (the phase 2 robust CNN, src/models/resnet.py): ``robust_r50`` = Robus
 (adversarially trained, l_inf 4/255; Salman et al., NeurIPS 2020) and ``clean_r50`` = torchvision resnet50
 IMAGENET1K_V1, both preset resnet50; files rn_<name>.npz / .json (torchvision key names).
 
+Swin-B (the phase 2 third pair, src/models/swin.py): ``robust_swin`` = RobustBench Liu2023Comprehensive_Swin-B
+(ARES; adversarially trained, l_inf 4/255) and ``clean_swin`` = timm swin_base_patch4_window7_224.ms_in1k (ImageNet-1k
+only, as the robust one), both preset swin_b; files swin_<name>.npz / .json (timm key names). About 0.35 GB each.
+
 Sources (--source): ``robust`` = RobustBench Singh2023Revisiting_ViT-S-ConvStem (adversarially trained,
 l_inf 4/255; preset vit_s_convstem; the phase 2 model) or ``clean`` = timm deit_small_patch16_224
 (preset vit_s_patch; the clean counterpart). Any ``robustbench:<name>`` / ``timm:<name>`` with a
@@ -116,20 +120,23 @@ def step_export(args, name):
 def step_parity(args, name):
     os.environ.setdefault("TF_USE_LEGACY_KERAS", "1")
     from src.models import resnet as rn
+    from src.models import swin as sw
     from src.models.vit import build_vit_classifier, load_vit_weights, vit_backbone
     import tensorflow as tf
 
-    meta_path = next((p for p in (os.path.join(args.out_dir, f"{f}_{name}.json") for f in ("vit", "rn"))
+    meta_path = next((p for p in (os.path.join(args.out_dir, f"{f}_{name}.json") for f in ("vit", "rn", "swin"))
                       if os.path.exists(p)), None)
     if meta_path is None:
-        raise SystemExit(f"no vit_{name}.json / rn_{name}.json in {args.out_dir}: run --step export first")
+        raise SystemExit(f"no vit_ / rn_ / swin_{name}.json in {args.out_dir}: run --step export first")
     with open(meta_path) as f:
         meta = json.load(f)
     is_rn = meta["preset"] in rn.RESNET_PRESETS
+    is_swin = meta["preset"] in sw.SWIN_PRESETS
     npz = os.path.join(args.out_dir, meta["npz"])
     with np.load(os.path.join(args.out_dir, f"parity_{name}.npz")) as z:
         x, ref = z["images"], z["logits"]
     build, load = ((rn.build_resnet_classifier, rn.load_resnet_weights) if is_rn
+                   else (sw.build_swin_classifier, sw.load_swin_weights) if is_swin
                    else (build_vit_classifier, load_vit_weights))
     model = build(meta["preset"], n_classes=ref.shape[1], image_size=x.shape[1])
     report = load(model, npz)
@@ -141,7 +148,14 @@ def step_parity(args, name):
               "top1_agreement": top1, "n_images": int(len(x)), "tol": args.tol, "load_report": report}
 
     # the recognition models' geometry: 256 x 256 (ViT: 16 x 16 tokens, resized position embeddings; ResNet: 8 x 8)
-    if is_rn:
+    if is_swin:                                  # 256 x 256 in, resized to 224 inside: the 7 x 7 grid
+        cfg = {"model": {"input_shape": [256, 256, 3]}, "swin": {"preset": meta["preset"], "freeze_stages": 0}}
+        image, grid = sw.swin_backbone(cfg)
+        backbone = tf.keras.Model(image, grid)
+        sw.load_swin_weights(backbone, npz)
+        g = backbone(np.full((2, 256, 256, 3), 0.5, np.float32), training=False)
+        result["backbone_256"] = {"grid_shape": list(g.shape), "finite": bool(np.isfinite(g.numpy()).all())}
+    elif is_rn:
         cfg = {"model": {"input_shape": [256, 256, 3]}, "resnet": {"preset": meta["preset"], "freeze_stages": 0}}
         image, grid = rn.resnet_backbone(cfg)
         backbone = tf.keras.Model(image, grid)
@@ -168,7 +182,8 @@ def step_parity(args, name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
-    ap.add_argument("--source", required=True, help="robust | clean | robust_r50 | clean_r50 | robustbench:<name> | "
+    ap.add_argument("--source", required=True, help="robust | clean | robust_r50 | clean_r50 | robust_swin | "
+                                                    "clean_swin | robustbench:<name> | "
                                                     "timm:<name> | torchvision:<name> | random:<preset>")
     ap.add_argument("--preset", default=None, help="vit.py preset (default: known for robust / clean)")
     ap.add_argument("--name", default=None, help="file stem (default: the source name)")
@@ -181,7 +196,8 @@ def main():
     ap.add_argument("--tol", type=float, default=1e-3, help="largest allowed |logit difference|")
     args = ap.parse_args()
     name = args.name or {"robust": "robust", "clean": "clean", "robust_r50": "robust_r50",
-                         "clean_r50": "clean_r50"}.get(args.source,
+                         "clean_r50": "clean_r50", "robust_swin": "robust_swin",
+                         "clean_swin": "clean_swin"}.get(args.source,
                                                                     args.source.replace(":", "_").replace("/", "_"))
     os.makedirs(args.out_dir, exist_ok=True)
     if args.step in ("all", "export"):

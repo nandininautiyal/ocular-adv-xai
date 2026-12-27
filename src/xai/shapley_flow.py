@@ -215,14 +215,23 @@ def uniform_values(states, state_values, n_groups):
 def cell_owners(masks, grid_hw):
     """Part that covers most pixels of each feature-grid cell (-1: no group covers any pixel).
 
-    masks : bool (P, H, W); grid_hw : (gh, gw) with H, W multiples of gh, gw. Ties go to the lower index.
-    Returns int (gh * gw,), row-major."""
+    masks : bool (P, H, W); grid_hw : (gh, gw). Cell (i, j) covers the pixel rows round(i H / gh) ..
+    round((i + 1) H / gh) - 1 (columns alike): the exact blocks when H, W are multiples of the grid (Xception,
+    ResNet 8 x 8, ViT 16 x 16), blocks of 36-37 pixels for the Swin's 7 x 7 grid on 256 x 256 (its input is
+    resized to 224, where each cell is exactly 32 x 32). Ties go to the lower index. Returns int (gh * gw,),
+    row-major."""
     masks = np.asarray(masks, bool)
     p, h, w = masks.shape
     gh, gw = grid_hw
-    if h % gh or w % gw:
-        raise ValueError(f"image {h} x {w} is not a multiple of the feature grid {gh} x {gw}")
-    counts = masks.reshape(p, gh, h // gh, gw, w // gw).sum(axis=(2, 4)).reshape(p, -1)
+    if gh > h or gw > w:
+        raise ValueError(f"feature grid {gh} x {gw} is finer than the image {h} x {w}")
+    if h % gh == 0 and w % gw == 0:
+        counts = masks.reshape(p, gh, h // gh, gw, w // gw).sum(axis=(2, 4)).reshape(p, -1)
+    else:
+        rows = np.round(np.linspace(0, h, gh + 1)).astype(int)
+        cols = np.round(np.linspace(0, w, gw + 1)).astype(int)
+        counts = np.add.reduceat(np.add.reduceat(masks.astype(np.int64), rows[:-1], axis=1), cols[:-1], axis=2)
+        counts = counts.reshape(p, -1)
     owner = counts.argmax(axis=0)
     return np.where(counts.max(axis=0) > 0, owner, -1)
 
