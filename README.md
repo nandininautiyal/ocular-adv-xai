@@ -41,7 +41,9 @@ Main results (details, numbers and caveats in `research_record.md`):
    explained with UBIPr's own segmentation masks. Robustness, transfer and "defences restore labels, not
    explanations" replicate; UBIPr is much harder across sessions (test accuracy 45-68 %) and robust
    pre-training costs more there. The UBIPr explanation results rest on 35 images of 13 persons per model
-   (directional).
+   (directional). On the published pairing of Alonso-Fernandez et al. 2025 the best model reaches 11.6 % EER
+   on held-out persons (published state of the art: 1.31 %), so UBIPr is a replication testbed here, not a
+   competitive UBIPr system.
 
 All new models are trained and evaluated on a leak-free protocol: cross-session (train on enrollment,
 test on verification images), synthetic frames left out, verification on 283 unseen subjects (EER,
