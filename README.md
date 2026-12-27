@@ -31,10 +31,22 @@ Main results (details, numbers and caveats in `research_record.md`):
    explanation-consistency detector (explain the input and its JPEG copy, flag disagreement) is the best
    of six detectors on the attention model (74 % of PGD attacks at 5 % false alarms, vs 55 % for Feature
    Squeezing), but like every detector tested it fails against attacks built to pass it.
+8. **Phase 2: robustness comes from robust pre-training, not the architecture.** Robust and normal
+   versions of a ResNet-50 and a ViT-S (robust ImageNet weights from RobustBench): the robust ones are
+   fooled by PGD on 14-17 % of images at 1/255 with no gradient masking, the normal ones on 100 %.
+   Attacks made on robust models transfer; attacks made on normal models do not. Defences restore labels,
+   not explanations, on every model. ASA, Shapley Flow and DeepLIFT are used as three levels of one
+   explanation (which parts, how their evidence reaches the score, pixel detail).
+9. **A second dataset, UBIPr** (DSLR, visible light, 4-8 m): the four phase 2 models retrained on it and
+   explained with UBIPr's own segmentation masks. Robustness, transfer and "defences restore labels, not
+   explanations" replicate; UBIPr is much harder across sessions (test accuracy 45-68 %) and robust
+   pre-training costs more there. The UBIPr explanation results rest on 35 images of 13 persons per model
+   (directional).
 
 All new models are trained and evaluated on a leak-free protocol: cross-session (train on enrollment,
 test on verification images), synthetic frames left out, verification on 283 unseen subjects (EER,
-TAR at a fixed FAR). One training seed per model.
+TAR at a fixed FAR). On UBIPr the same idea: persons as classes, session 1 for training, session 2 for
+testing, and a held-out set of persons for the open-set test. One training seed per model.
 
 ## Notebooks and what they produced
 
@@ -52,10 +64,12 @@ Section numbers refer to `research_record.md`.
 | adversarial training (not yet committed) | adversarial fine-tuning of `attn` and `attn_mask` (script 25) | 4.10 |
 | `explanation-detector.ipynb` | explanation-consistency detector vs Feature Squeezing, PASA-style and LayerCAM, with adaptive attacks | 4.11 |
 | `baseline-run.ipynb` | training record of the base paper's model (October) | 4.1 |
-| `cross_dataset_ubipr.ipynb` | zero-shot UBIPr verification; built, not run | - |
+| `cross_dataset_ubipr.ipynb` | UBIPr notebook 1: zero-shot UBIPr verification of the VISOB models (protocols `ours` and `alonso2025`); run, numbers not yet recorded | - |
 | `phase2-vit-weights-and-training.ipynb` | phase 2: converts the robust and clean ViT-S and ResNet-50 (28), then trains `vit_cls` / `rn_gap` on each (03) and evaluates them (04, 15); smoke run first | phase 2 |
 | `phase2-sam-masks.ipynb` | phase 2: SAM 2.1 (prompted from DeepLabV3) and SAM 3 (text prompts) eye masks (31), scored with 18 next to the DeepLabV3 masks against the blind hand labels, one comparison table | phase 2 |
 | `phase2-robustness-and-explanations.ipynb` | phase 2: gradient-masking check (24) on both ViTs, transfer matrix (29) over robust ViT, clean ViT, `attn` and the robust / clean ResNet-50 (run `p2r`), ASA (22, 23) on all five, with DeepLIFT (`22 --deeplift`, `src/xai/deeplift.py`) scored on the same game and Shapley Flow (`22 --flow`, `src/xai/shapley_flow.py`; 23's `flow_shift.csv`) | phase 2 |
+| `phase2-ubipr-training.ipynb` | UBIPr notebook 2: UBIPr crops (20) and the person-level cross-session split (32), then the four phase 2 models trained on UBIPr (03) and evaluated (04, 15 `seen` / `unseen`, optionally the `alonso2025` pairing) | 4.20 |
+| `phase2-ubipr-robustness.ipynb` | UBIPr notebook 3: UBIPr's official masks registered onto the crops (33), gradient-masking check (24), 4 x 4 transfer (29), ASA + DeepLIFT + Shapley Flow (22, 23) on the UBIPr models | 4.19, 4.21, 4.22 |
 
 ## Repository structure
 
@@ -90,9 +104,9 @@ ocular-adv-xai/
 - src/eval/      verification and identification metrics (EER, TAR at FAR, rank-1, CIs)
 - src/generated_masks.zip   legacy: 150 preliminary heuristic masks made before the PR #24 mask
   rewrite; no code uses it
-- scripts/       00-27, see below
+- scripts/       00-33, see below
 - notebooks/     kaggle/: the Kaggle notebooks run for the study (table above); baseline-run.ipynb
-  (training record of the base paper's model); cross_dataset_ubipr.ipynb (zero-shot UBIPr, not run)
+  (training record of the base paper's model); cross_dataset_ubipr.ipynb (zero-shot UBIPr)
 - docs/          mask_labelling.md (hand-labelling eye masks with local tools)
 - splits/        visob_test.csv, the pinned test list of the checkpoint
 - tests/         pytest suite (CPU, tiny ArcFace model)
@@ -125,7 +139,7 @@ ocular-adv-xai/
 | 16_check_dataset.py | checks of the Kaggle VISOB copy (counts, synthetic frames, test-train overlap) and per-image heuristic mask areas | Kaggle CPU |
 | 17_make_eye_masks.py | learned eye masks (periorbital DeepLabV3, zero-shot) in model-input geometry | Kaggle GPU |
 | 18_validate_masks.py | exports a labelling pack; scores eye masks against hand labels (IoU, Dice) | Kaggle or laptop |
-| 20_prepare_ubipr.py | manifest of the UBIPr images for zero-shot cross-dataset verification (15 x1), with the pair counts of both x1 protocols | Kaggle |
+| 20_prepare_ubipr.py | UBIPr crops (VISOB-like, from the annotated eye corners) and their manifest, for zero-shot verification (15 x1) and for training (32), with the pair counts of both x1 protocols | Kaggle |
 | 21_make_train_masks.py | 64 x 64 training masks for every image (or converted from 17's file) and how often each eye part is in the crop | Kaggle GPU |
 | 22_anatomical_shapley.py | Anatomical Shapley Attribution of clean, noisy, attacked and defended images, next to CAM and attention part masses, the parts model's exact receipt and KernelSHAP / LIME baselines; optionally verification pairs; run times and map agreement | Kaggle GPU |
 | 23_analyse_asa.py | statistics, tables, figures and report_asa.md from the rows of 22 | laptop |
@@ -137,6 +151,8 @@ ocular-adv-xai/
 | 29_transfer_attacks.py | phase 2: PGD and MIM crafted on each model and shown to every model (images correct for all of them), with and without JPEG; source x target matrix of success rates, white-box on the diagonal | Kaggle GPU |
 | 30_explanation_warning.py | phase 2: can the probe's own three-level explanation (ASA, Shapley Flow, DeepLIFT; 22's rows) flag an attack, including failed ones? AUROC of probe-only scores against the model's margin | CPU |
 | 31_sam_masks.py | phase 2: eye-part masks from SAM 2.1 (box + clicks from the learned mask) or SAM 3 (text prompts) in mask-file format for 18; `--compare` puts several 18 results in one table with paired differences | Kaggle GPU |
+| 32_ubipr_splits.py | UBIPr: person-level cross-session split of 20's crops (class-folder tree of links for 03 / 04, a held-out open set, the `seen` / `unseen` lists for 15 x1) | Kaggle |
+| 33_ubipr_masks.py | UBIPr: the official segmentation masks (`ubipr1.tar`, "Single Eyes Segmented") registered onto 20's crops (eye corners, then ECC; accepted on pixel correlation and the annotated iris), written as a mask file for 22 | Kaggle CPU |
 
 Each script's docstring gives its smoke-run and full-run commands.
 
@@ -173,13 +189,18 @@ PyTorch and torchvision are needed only to make the eye masks (17); Kaggle has t
 ## Data
 
 Datasets, trained model weights and results are not committed to this repo (`.keras` / `.h5`
-files are gitignored; the checkpoint is 1.7 GB). The current pipeline uses VISOB only.
+files are gitignored; the checkpoint is 1.7 GB). The pipeline uses VISOB and, since 25 Dec 2026, UBIPr.
 
 - VISOB: the Kaggle copy `mubashirulhassan00/visob-augmented-recent` (v1, 134,258 crops of
   240 x 160 pixels, which the loaders stretch to 256 x 256). It is a third-party upload whose
   licence fields conflict; the official route is a signed VISOB Data Sharing Agreement, to be
   requested through the supervisor. `scripts/01_build_manifest.py` documents the expected layout.
   Never redistribute the images.
+- UBIPr (Padole and Proenca, "Periocular Recognition: Analysis of Performance Degradation Factors",
+  ICB 2012): the Original release (`ubipr.tar`) and the segmentation release (`ubipr1.tar`, "Single Eyes
+  Segmented"), each as a private Kaggle dataset. Licence CC BY-NC-SA 4.0 (non-commercial, share-alike,
+  cite the paper). The notebooks keep the crops and masks in `/tmp`; never download, share or publish them,
+  and show no UBIPr image in a paper without care.
 - Checkpoint `Xception_ArcFace_full.keras`: a Kaggle Dataset of Nandini's, meant to be private
   (it was still public on 18 Nov 2026; the owner is to make it private);
   ask her to share it with your Kaggle account.
@@ -205,6 +226,10 @@ one folder per notebook, each holding that notebook's Kaggle Output (checkpoints
 
 Trained checkpoints (`.keras`) stay in the Kaggle notebook outputs of accounts A and B, shared between
 the team's accounts only.
+
+**Phase 2 and UBIPr runs (16-27 Dec 2026):** the private Kaggle notebook outputs, and the result zips
+downloaded from them (numbers only, no images or masks): phase 2 notebooks 1-2 and the SAM notebook;
+UBIPr notebook 2 `results_ubipr_training.zip` and notebook 3 `results_ubipr_robustness.zip`.
 
 **Earlier runs (October, superseded except the attack ablation):** Deepanshu's laptop,
 `D:\TempCLG\results`: the 27 Oct run (rows, summaries, image list, examples), its analyses
