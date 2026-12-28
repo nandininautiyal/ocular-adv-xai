@@ -44,6 +44,13 @@ Main results (details, numbers and caveats in `research_record.md`):
    (directional). On the published pairing of Alonso-Fernandez et al. 2025 the best model reaches 11.6 % EER
    on held-out persons (published state of the art: 1.31 %), so UBIPr is a replication testbed here, not a
    competitive UBIPr system.
+10. **Extra checks.** AutoAttack confirms the PGD robustness numbers at 1-2/255 (robust ResNet 15 % vs
+   14 %, robust ViT 17 % vs 17 %; 5-11 points more at 4/255; the gradient-free Square attack adds nothing).
+   Attacks restricted to one eye part show the iris and sclera are weak spots beyond their size (robust
+   ResNet at 8/255: +27 points over the same area elsewhere), the lid is not; both hold against controls that
+   fell on skin only. ASA's part results survive a 3-pixel error in
+   every mask border. On UBIPr, attack success does not differ by gender (descriptive: 13 women); skin tone
+   cannot be measured from VISOB's phone images.
 
 All new models are trained and evaluated on a leak-free protocol: cross-session (train on enrollment,
 test on verification images), synthetic frames left out, verification on 283 unseen subjects (EER,
@@ -72,6 +79,11 @@ Section numbers refer to `research_record.md`.
 | `phase2-robustness-and-explanations.ipynb` | phase 2: gradient-masking check (24) on both ViTs, transfer matrix (29) over robust ViT, clean ViT, `attn` and the robust / clean ResNet-50 (run `p2r`), ASA (22, 23) on all five, with DeepLIFT (`22 --deeplift`, `src/xai/deeplift.py`) scored on the same game and Shapley Flow (`22 --flow`, `src/xai/shapley_flow.py`; 23's `flow_shift.csv`) | phase 2 |
 | `phase2-ubipr-training.ipynb` | UBIPr notebook 2: UBIPr crops (20) and the person-level cross-session split (32), then the four phase 2 models trained on UBIPr (03) and evaluated (04, 15 `seen` / `unseen`, optionally the `alonso2025` pairing) | 4.20 |
 | `phase2-ubipr-robustness.ipynb` | UBIPr notebook 3: UBIPr's official masks registered onto the crops (33), gradient-masking check (24), 4 x 4 transfer (29), ASA + DeepLIFT + Shapley Flow (22, 23) on the UBIPr models | 4.19, 4.21, 4.22 |
+| `phase2-extra-checks.ipynb` | extra checks 1: part-restricted attacks (34) on the five VISOB models, mask stability (35) on the robust ones, skin tone (36) | 4.24, 4.25 |
+| `phase2-extra-checks-2.ipynb` | extra checks 2: AutoAttack (37) on the five VISOB models (and 38, if extra checks 1's output is attached) | 4.23 |
+| `phase2-control-composition.ipynb` | extra checks 2b (CPU): where the part attacks' controls landed (38), part vs control on skin-only controls | 4.24 |
+| `phase2-ubipr-fairness.ipynb` | UBIPr results by gender: verification (15 x1 subsets), accuracy and PGD success (39) | 4.25 |
+| `phase2-second-seed-training.ipynb`, `phase2-second-seed-robustness.ipynb` | the four phase 2 models trained again with seed 2, then masking check and ASA next to seed 1; not yet run | - |
 
 ## Repository structure
 
@@ -155,6 +167,12 @@ ocular-adv-xai/
 | 31_sam_masks.py | phase 2: eye-part masks from SAM 2.1 (box + clicks from the learned mask) or SAM 3 (text prompts) in mask-file format for 18; `--compare` puts several 18 results in one table with paired differences | Kaggle GPU |
 | 32_ubipr_splits.py | UBIPr: person-level cross-session split of 20's crops (class-folder tree of links for 03 / 04, a held-out open set, the `seen` / `unseen` lists for 15 x1) | Kaggle |
 | 33_ubipr_masks.py | UBIPr: the official segmentation masks (`ubipr1.tar`, "Single Eyes Segmented") registered onto 20's crops (eye corners, then ECC; accepted on pixel correlation and the annotated iris), written as a mask file for 22 | Kaggle CPU |
+| 34_part_attacks.py | PGD restricted to one eye part, against the same region shifted elsewhere and the whole image; ASA on every attacked image | Kaggle GPU |
+| 35_mask_stability.py | compares 22 runs with one part's mask border moved in or out against the unshifted run | CPU |
+| 36_skin_tone.py | Individual Typology Angle of every image's skin pixels, per image and per subject | Kaggle CPU |
+| 37_autoattack.py | AutoAttack-style evaluation (APGD-CE, APGD-T, Square; `src/attacks/autoattack.py`) next to PGD on the same images | Kaggle GPU |
+| 38_control_composition.py | rebuilds 34's controls from the masks and seed, records which parts each covered, and redoes part vs control on controls that fell on skin | CPU |
+| 39_ubipr_fairness.py | UBIPr results by gender: test accuracy, PGD success, verification EER, person-cluster bootstrap | CPU |
 
 Each script's docstring gives its smoke-run and full-run commands.
 
@@ -231,7 +249,9 @@ the team's accounts only.
 
 **Phase 2 and UBIPr runs (16-27 Dec 2026):** the private Kaggle notebook outputs, and the result zips
 downloaded from them (numbers only, no images or masks): phase 2 notebooks 1-2 and the SAM notebook;
-UBIPr notebook 2 `results_ubipr_training.zip` and notebook 3 `results_ubipr_robustness.zip`.
+UBIPr notebook 2 `results_ubipr_training.zip` and notebook 3 `results_ubipr_robustness.zip`; extra checks
+`results_extra_checks.zip`, `results_extra_checks_2.zip`, `results_control_composition.zip` and
+`results_ubipr_fairness.zip` (27-28 Dec).
 
 **Earlier runs (October, superseded except the attack ablation):** Deepanshu's laptop,
 `D:\TempCLG\results`: the 27 Oct run (rows, summaries, image list, examples), its analyses

@@ -1,10 +1,12 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 28 Dec 2026 (UBIPr added 27–28 Dec: sections 2 phase 7, 3, 4.19–4.22; phase 2 added 25 Dec: phase 6, 4.12–4.18). Phase 1 text below is unchanged except where marked. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation (phase 1): 10–11 Dec 2026. Phase 2 (supervisor's asks after the evaluation): a robust ViT, newer explanation methods (DeepLIFT, Shapley Flow), segmentation with SAM; added: a robust CNN.
+Last updated: 28 Dec 2026 (extra checks added 28 Dec: sections 2 phase 8, 3, 4.23–4.25; UBIPr added 27–28 Dec: sections 2 phase 7, 3, 4.19–4.22; phase 2 added 25 Dec: phase 6, 4.12–4.18). Phase 1 text below is unchanged except where marked. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation (phase 1): 10–11 Dec 2026. Phase 2 (supervisor's asks after the evaluation): a robust ViT, newer explanation methods (DeepLIFT, Shapley Flow), segmentation with SAM; added: a robust CNN.
 
 **Where we stand (25 Dec, phase 2).** Five models are compared under the same cross-session protocol: a 2 × 2 of **robust / normal × CNN (ResNet-50) / ViT (ViT-S)**, plus phase 1's `attn`. (1) **Robustness comes from robust ImageNet pre-training, not from the architecture:** the robust ResNet and the robust ViT are fooled by PGD on 14 % and 17 % of images at 1/255 (100 images each, no gradient masking), both normal models on 100 %; robust pre-training costs 3–4 points of clean accuracy. (2) **Attacks made on robust models transfer; attacks made on normal models do not** (8/255: 34–78 % vs ≤ 24 %), and almost nothing from outside gets into a robust model. (3) **Phase 1's explanation findings hold on all five models:** defences restore labels but not explanations; failed attacks on the robust models leave the part attributions unchanged. (4) **Three levels of one explanation:** ASA (which parts), Shapley Flow (how the parts' evidence reaches the score; it sums exactly to ASA; the ViTs route 80–86 % of it through the class token), DeepLIFT (pixel detail; exact on the ResNets, 60–90 % off on the ViTs, most faithful after ASA on the robust models). (5) **The eye masks hold on blind labels** drawn from scratch (iris IoU 0.87, sclera 0.68; phase 1's prefilled labels had overstated sclera by 0.20); SAM 2.1 does not improve them and text-prompted SAM 3 fails on eye anatomy. Negative results: an explanation-based attack warning is no better than the model's own margin; adversarial training (phase 1) was not repeated. Open: a second seed, part-restricted attacks (UBIPr: done 27 Dec, below).
 
 **UBIPr, a second dataset (27 Dec).** The four phase 2 models were retrained on UBIPr (Canon EOS 5D DSLR, visible light, 4–8 m; 254 persons, only 88 of them with a second session) with the VISOB recipe, and explained with UBIPr's own segmentation masks registered onto our crops. **What replicates:** the robust models resist PGD with no gradient-masking flag, while both normal models fall at 1/255; attacks made on robust models transfer (72–90 % at 8/255) and attacks made on normal models do not reach the robust ones (≤ 10 %); **defences restore labels, not explanations, on all four models**; ASA is the most faithful explanation; DeepLIFT is exact on the ResNets and not on the ViTs; the ViTs route 76–90 % of the evidence through the class token, and failed attacks on the robust ViT lower that route while its region routes stay put. **What differs:** UBIPr is much harder across sessions (test accuracy 45–68 %, against 88–98 % on held-back session-1 images); robust pre-training costs 11–15 points there (3–4 on VISOB) and leaves the robust models easier to attack (PGD 1/255: 51 % and 46 %, VISOB 14 % and 17 %); failed attacks on the robust models move the part shares slightly (about −0.06 to −0.09, CIs excluding zero) where on VISOB they did not; after ASA the CAMs, not DeepLIFT, are the most faithful on the robust models. The UBIPr explanation results rest on 35 images of 13 persons per model: directional (CIs), not significant after Holm (section 4.22). With the pairing of Alonso-Fernandez et al. 2025 (one frontal image per eye, session and distance) the best model reaches 11.6 % EER on the 44 held-out persons, short of the published UBIPr results on that pairing (1.31 % for their fused CNNs): the UBIPr models are a replication testbed, not a state-of-the-art UBIPr system (section 4.20).
+
+**Extra checks (27–28 Dec).** **AutoAttack confirms the PGD robustness numbers** at 1 and 2 of 255 (robust ResNet 15 % vs PGD 14 % at 1/255, robust ViT 17 % vs 17 %) and finds 5–11 points more at 4/255; Square, which uses no gradients, breaks no image that APGD missed. **Attacks restricted to one eye part show the iris and sclera are weak spots beyond their size:** an attack on the iris fools the robust ResNet 27 points [+16, +39] more often at 8/255 than the same area moved elsewhere, the normal ResNet 47 points more at 2/255; the lid is less vulnerable than the same area elsewhere. Both hold when only controls that fell on skin are kept. **ASA's part results survive a 3-pixel error in every mask border.** On UBIPr, attack success does not differ by gender and recognition is better for women on all four models (13 women: descriptive); skin tone cannot be measured on VISOB's phone images (sections 4.23–4.25).
 
 **Phase 1 summary (3 Dec).** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision). On the defence side (3 Dec): adversarial fine-tuning of the attention model gave no robust model within our compute (section 4.10); an explanation-consistency detector built on ASA (explain the input and its JPEG copy, flag disagreement) is the best of six detectors on the attention model at 5 % false alarms, 19–39 points above Feature Squeezing, but not on the base paper's head, and, like every detector tested, it fails against attacks built through the squeezer (section 4.11).
 
@@ -30,6 +32,9 @@ Last updated: 28 Dec 2026 (UBIPr added 27–28 Dec: sections 2 phase 7, 3, 4.19�
 | P4 | Eye masks on blind labels; SAM 2.1 and SAM 3 | **Done**: masks validated without prefill; SAM gives no gain | 36 blind labels, 23 Dec (section 4.17) |
 | P5 | Explanation-based warning of failed attacks on the robust ViT | **Negative**: no better than the margin | Script 30, 23 Dec (section 4.18) |
 | P6 | Second dataset: UBIPr (four phase 2 models trained on it; robustness, transfer, explanations with UBIPr's own masks) | **Done; explanations directional**: robustness, transfer and "defences restore labels, not explanations" replicate; UBIPr is harder across sessions and robust pre-training costs more there; ASA on 35 images / 13 persons | UBIPr notebooks 1–3, 25–27 Dec (sections 4.19–4.22) |
+| P7 | AutoAttack on the five VISOB models | **Done**: PGD's numbers hold at 1–2/255; AutoAttack adds 5–11 points at 4/255; Square adds nothing (no sign of masking) | Extra checks 2, 28 Dec (section 4.23) |
+| P8 | Part-restricted attacks; mask stability | **Done**: iris and sclera are weak spots beyond their size, the lid is not (also with controls on skin only); ASA stable under ±3 px border errors | Extra checks 1 and 2b, 27–28 Dec (section 4.24) |
+| P9 | Fairness | **Partial**: UBIPr gender, descriptive (13 women); VISOB skin tone not measurable | Extra checks 1 and UBIPr fairness, 27–28 Dec (section 4.25) |
 
 Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection). For the detector (section 4.11): Feature Squeezing (Xu, Evans & Qi, NDSS 2018: prediction change under squeezers), ML-LOO (Yang et al., AAAI 2020: dispersion of feature attributions), Ko et al., AdvML 2021 (unsupervised detection from model explanations), PASA (Bhusal et al., 2024: sensitivity of prediction and attribution to noise), and Carlini & Wagner, AISec 2017 (detectors bypassed by adaptive attacks).
 
@@ -117,6 +122,16 @@ Branch `ubipr` (from `main` after the phase 2 merge, PR #53). UBIPr (Padole & Pr
 - **27–28 Dec, UBIPr notebook 2 again** (commit 463d12a, 0.47 h, its own output attached: trainings skipped): 15 with the `alonso2025` pairing for the four models, `seen` and `unseen` (section 4.20). A first attempt failed: the robust ResNet's weights could not be downloaded from Google Drive (daily download limit) because the converted weights were not among the inputs; a second ran without a GPU in smoke mode and was stopped.
 - **26–27 Dec, UBIPr notebook 3** (`phase2-ubipr-robustness.ipynb`, run `u3`, commit beac5d2, 2 × T4, 6.9 h): masks for the 979 test crops that at least one model classifies correctly; masking check (`24`, about 100 images per model), 4 × 4 transfer matrix (`29`, 90 images), ASA + DeepLIFT + Shapley Flow (`22`, `23`) on 35 images per model (13 persons). Every row check passed in all four reports. Sections 4.21, 4.22.
 
+### Phase 8: extra checks (27 – 28 Dec)
+
+Branch `extra-checks` (from `main` after the UBIPr merge; `main` merged in again on 28 Dec, 92e0023).
+
+- **27 Dec, extra checks 1** (`phase2-extra-checks.ipynb`, run p2x, commit baae615, 2 × T4, 3.65 h): part-restricted attacks (`34`) on all five VISOB models, on p2c's 62 probe images; mask stability (`35`: 22 rerun with each part's border moved ±3 px) on `rcnn` and `rvit`; skin tone (`36`). Sections 4.24, 4.25.
+- **28 Dec, UBIPr fairness** (`phase2-ubipr-fairness.ipynb`, run u4, commit 92e0023, 0.5 h): `15 x1` with gender subsets for the four UBIPr models, then `39`. Section 4.25.
+- **27–28 Dec, extra checks 2** (`phase2-extra-checks-2.ipynb`, run p2x2, commit 4510c1a, 5.1 h): AutoAttack (`37`) on all five VISOB models (robust ResNet 137 min, robust ViT 213 min, the normal models 10–16 min each). `38` (where the part attacks' controls landed) was skipped because extra checks 1's output was not attached; it now has its own CPU notebook (`phase2-control-composition.ipynb`). Section 4.23.
+- **28 Dec, extra checks 2b** (`phase2-control-composition.ipynb`, CPU, commit 92e0023, a few minutes): `38` on extra checks 1's rows: every control rebuilt exactly (area difference 0, overlap difference ≤ 1e-16, 1,250 rows per model), then part vs control split by where the control landed. Section 4.24.
+- **28 Dec.** Swin-B pair (RobustBench `Liu2023Comprehensive_Swin-B` and timm `swin_base_patch4_window7_224`) ported to tf-keras with parity checks, configs, tests and three notebooks, on branch `swin` (76d398a), not run. Second-seed notebooks for the four phase 2 models written, not run.
+
 ---
 
 ## 3. Protocols and settings
@@ -143,6 +158,10 @@ Branch `ubipr` (from `main` after the phase 2 merge, PR #53). UBIPr (Padole & Pr
 | UBIPr models | the four phase 2 models with the VISOB recipe and configs, ImageNet initialisation, seed 1 (`p2u_robust_r50_rn_gap`, `p2u_clean_r50_rn_gap`, `p2u_robust_vit_cls`, `p2u_clean_vit_cls`) |
 | UBIPr masks (`33`) | UBIPr's own masks registered onto 20's crops: similarity from the mask's eye-opening ends to the annotated corners, refined by ECC (affine) on the crop region, SIFT + RANSAC as fallback; accepted if NCC ≥ 0.8 over the crop box and the mask's iris centre lies within 0.12 corner distances of the annotated iris (NCC ≥ 0.9 when the mask has no iris); parts iris, sclera, brow, skin (the lids count as skin; lid and caruncle empty, exact null players) |
 | UBIPr explanations | as phase 2 (ASA with blur / mean / inpaint hiding, DeepLIFT, Shapley Flow; FGSM, PGD, BPDA-PGD through JPEG and bit depth at 1, 2, 4 of 255); images correct for all four models with an accepted mask, 3 per class (UBIPr's test has 44 classes) |
+| AutoAttack (`37`) | APGD-CE (100 iterations) → APGD-T (targeted DLR, the 9 highest other classes) → Square (5,000 queries), each on the images still correct; FAB-T not run; every adversarial image rounded to 8 bits; the masking check's 100 images (1 per class, seed 2); 1, 2, 4 of 255; PGD (20 steps) on the same images |
+| Part-restricted attacks (`34`) | PGD (20 steps) whose perturbation may only touch one ASA part group; **control** = the same region shifted to another place in the image (seeded, same shape and area, overlap with the part ≤ 0.1); **whole** = unrestricted; 2, 4, 8, 16, 32 of 255; p2c's 62 probe images; ASA (blur, margin, true class) on every attacked image |
+| Mask stability (`35`) | 22 rerun with one part's border moved 3 px out or in (iris, sclera, lid, brow; 8 runs per model) on `rcnn` and `rvit`; PGD at 1 and 4 of 255, blur and mean hiding; 60 images; compared row by row with the unshifted run |
+| Fairness (`36`, `39`) | VISOB: Individual Typology Angle over each image's skin pixels (mask class skin, eroded 3 px), per subject the median; UBIPr: gender from the annotations, test accuracy, PGD success and verification EER by gender, person-cluster bootstrap |
 
 ---
 
@@ -607,6 +626,87 @@ ASA is again the most faithful (same caveat: the curve uses its own game). **Dif
 - Successful attacks reverse the main route: `ccnn` skin route −1.51, `cvit` class token −1.82.
 - Exact vs sampled Shapley (clean, blur): KernelSHAP on parts with half the coalitions is off by 39–50 % of mean |phi|, LIME by 75–79 %; as on VISOB.
 
+### 4.23 AutoAttack on the five VISOB models (`37`, extra checks 2, 28 Dec)
+
+The masking check's 100 images (1 per class, seed 2); success = the 8-bit adversarial image is misclassified; Wilson 95 % CIs.
+
+| Model | Budget | PGD (20 steps) | AutoAttack [95 % CI] | Broken by AA, not PGD / by PGD, not AA | Robust accuracy under AA |
+| --- | --- | --- | --- | --- | --- |
+| `rcnn` robust ResNet | 1/255 | 14 % | 15 % [9, 23] | 1 / 0 | 85 % |
+| | 2/255 | 44 % | 47 % [38, 57] | 4 / 1 | 53 % |
+| | 4/255 | 86 % | **97 %** [92, 99] | 12 / 1 | 3 % |
+| `rvit` robust ViT | 1/255 | 17 % | 17 % [11, 26] | 0 / 0 | 83 % |
+| | 2/255 | 48 % | 50 % [40, 60] | 3 / 1 | 50 % |
+| | 4/255 | 92 % | **97 %** [92, 99] | 5 / 0 | 3 % |
+| `ccnn`, `cvit`, `attn` | 1, 2, 4/255 | 100 % | 100 % [96, 100] | 0 / 0 | 0 % |
+
+- **PGD with the masking check reports the robustness correctly at 1 and 2 of 255:** AutoAttack adds at most 3 points, within the intervals. The robust models' headline (14–17 % fooled at one 8-bit level, section 4.13) stands.
+- **At 4/255 AutoAttack finds more** (robust ResNet 86 → 97 %, robust ViT 92 → 97 %): there, quote AutoAttack. Neither robust model keeps more than 3 % robust accuracy at 4 of 255.
+- **No sign of gradient masking:** APGD-CE finds almost every success (robust ResNet 14 / 46 / 96 of the 15 / 47 / 97; robust ViT 17 / 47 / 95 of 17 / 50 / 97), APGD-T adds 0–3 images per budget, and Square, which uses no gradients, adds none. This agrees with `24` (section 4.13).
+- The PGD column repeats `24`'s numbers on the same images (robust ViT 4/255: 92 % here, 91 % in `24`, a different random start).
+
+### 4.24 Part-restricted attacks and mask stability (`34`, `35`, extra checks 1, 27 Dec)
+
+**Part-restricted attacks.** p2c's 62 probe images; median part areas: iris 12.2 %, sclera + caruncle 11.1 %, lid 12.1 %, skin 64.6 % of the image (brow in 3 images: not interpreted). Success rate of the attack on the part minus the same attack on its control (points, paired bootstrap 95 % CI):
+
+| Model | Budget | iris | sclera | lid | skin |
+| --- | --- | --- | --- | --- | --- |
+| `rcnn` robust ResNet | 8/255 | **+27** [+16, +39] | **+23** [+13, +32] | **−11** [−20, −5] | −10 [−18, −3] |
+| | 16/255 | **+60** [+47, +73] | **+45** [+32, +58] | **−41** [−54, −30] | −2 [−5, 0] |
+| `rvit` robust ViT | 8/255 | **+44** [+32, +56] | **+29** [+19, +40] | **−15** [−25, −7] | −2 [−5, 0] |
+| | 16/255 | **+35** [+23, +48] | **+35** [+24, +47] | −11 [−26, +2] | 0 |
+| `ccnn` normal ResNet | 2/255 | **+47** [+34, +58] | **+31** [+18, +44] | **−34** [−46, −21] | 0 (both 100 %) |
+| `attn` (phase 1) | 2/255 | **+40** [+27, +53] | **+26** [+13, +39] | **−23** [−34, −11] | 0 (both 100 %) |
+| `cvit` normal ViT | 2/255 | +3 [0, +8] | +2 [0, +5] | −8 [−15, −2] | 0 (both 100 %) |
+
+Success of the part attack alone (robust ResNet / robust ViT at 8/255): iris 31 % / 48 %, sclera 27 % / 39 %, lid 5 % / 10 %, skin 90 % / 97 %, whole image 100 % / 100 %.
+
+- **The iris and sclera are weak spots beyond their size** on every model that is not saturated: the same number of pixels elsewhere fools the model far less often. On the robust models this appears at 8–16 of 255, on the normal ones already at 2 of 255. (`cvit` is at the ceiling: its controls already succeed on 95–97 % of images at 2/255.)
+- **The lid is less vulnerable than its control** on every model, and this holds when only controls that fell on skin are kept (below): the lid is a strong part, not a part compared with an unlucky control.
+- **Skin** (65 % of the image) is attacked less effectively than its shifted copy on the robust models (−10 and −26 points at 2/255 on `rcnn` and `rvit`), consistent with the shifted copy covering eye parts.
+- **ASA registers the attack on the attacked part.** Change of the attacked part's ASA share, part attack minus control: on the normal models positive at every budget for iris, sclera and lid, CIs excluding zero (`ccnn` iris +0.43 to +0.68, `cvit` +0.31 to +0.45); on the robust models negative while most attacks fail (`rcnn` iris −0.04 [−0.06, −0.03] at 2/255 to −0.11 [−0.18, −0.03] at 8/255: the attacked part loses evidence before the decision flips) and positive once they succeed (32/255: `rcnn` iris +0.43, `rvit` +0.48).
+
+**Where the controls landed (`38`, extra checks 2b).** Every control was rebuilt from the mask file and seed and matched 34's exactly. Mean share of each control on each part: iris controls 89 % skin, sclera 82 %, lid 85 % (the rest on other eye parts); skin controls only 47 % skin (a shifted copy of the skin covers the eye). A control counts as "on skin" when at most 10 % of it lies on other eye parts: 41 of 62 iris controls, 33 of 62 sclera, 40 of 61 lid. Part minus control with skin controls only (points [95 % CI]):
+
+| Model | Budget | iris | sclera | lid |
+| --- | --- | --- | --- | --- |
+| `rcnn` | 8/255 | +32 [+17, +46] (n = 41) | +27 [+12, +42] (33) | −8 [−15, 0] (40) |
+| | 16/255 | +71 [+56, +83] | +48 [+30, +64] | −30 [−45, −15] |
+| `rvit` | 8/255 | +46 [+32, +61] | +36 [+21, +52] | −15 [−28, −5] |
+| `ccnn` | 2/255 | +51 [+37, +66] | +24 [+6, +39] | −30 [−45, −15] |
+| `attn` | 2/255 | +39 [+24, +56] | +21 [+3, +39] | −18 [−32, −2] |
+
+- **Iris and sclera remain weak spots against skin-only controls:** the iris gaps are as large as or larger than with all controls, the sclera gaps smaller on the normal models but with every CI above zero. **The lid remains stronger than skin** (CIs below zero for `rcnn` at 16/255, `rvit`, `ccnn` and `attn`; `rcnn` at 8/255 touches zero; `cvit` is at the ceiling).
+- The skin result above is explained: a shifted copy of the skin lies 53 % on eye parts, so it is the stronger attack.
+
+**Mask stability.** ASA on `rcnn` and `rvit` rerun with one part's border moved 3 px out or in (area change 1.4 % of the image for the iris, 2.5–2.8 % for sclera and lid):
+
+| | `rcnn` | `rvit` |
+| --- | --- | --- |
+| Clean: rank correlation of the part values, median per run | 0.80–1.00 (blur: 1.00 in every run) | 0.90–1.00 (blur: 1.00) |
+| Clean: top part unchanged | 75–100 % of images | 78–100 % |
+| Under PGD 1 and 4/255: per-image sign agreement of the shift, median over cells | 0.95 | 0.93 |
+| Under PGD: median shift keeps its sign | 95 % of part × condition cells | 96 % |
+
+- **ASA's part-level conclusions do not depend on a 3-pixel error in where a mask puts a part's border.** The least stable cases are iris and sclera borders under mean hiding (top part kept in 75–80 % of images); blur hiding, the main setting, keeps it in 82–100 %. Moving the brow's border changes nothing (the brow is absent from almost every image).
+
+### 4.25 Fairness: skin tone on VISOB, gender on UBIPr (`36`, `39`, 27–28 Dec)
+
+**Skin tone on VISOB cannot be measured from these images.** ITA over the skin pixels of 979 images of 297 subjects puts 177 subjects (60 %) in the darkest category ("dark", ITA < −30) and 88 (30 %) in "brown". The median ITA by device and light ranges from −61 (Samsung, daylight) to −6 (iPhone, dim light), and one subject's ITA varies by a median of 42 degrees across their device × light conditions, more than the width of most ITA categories. Phone exposure and white balance dominate the measurement, so no skin-tone result is reported for VISOB.
+
+**Gender on UBIPr** (UBIPr's annotations; the closed-set test has 13 women, 390 images, and 31 men, 929 images):
+
+| Model | Test accuracy, women / men | Difference [95 % CI] | `seen` EER, women / men | `unseen` EER, women / men | PGD 1/255, women / men |
+| --- | --- | --- | --- | --- | --- |
+| `rcnn` | 64.6 / 48.1 % | +16.5 [−7.4, +39.2] | 8.2 / 15.6 % | 11.5 / 19.0 % | 50 / 52 % |
+| `ccnn` | 79.7 / 62.6 % | +17.1 [−0.4, +33.8] | 3.1 / 10.3 % | 8.2 / 15.0 % | 100 / 100 % |
+| `rvit` | 53.3 / 42.1 % | +11.2 [−13.5, +35.5] | 16.9 / 18.1 % | 15.6 / 21.9 % | 47 / 46 % |
+| `cvit` | 63.3 / 53.1 % | +10.3 [−10.6, +30.2] | 6.6 / 15.0 % | 12.1 / 20.0 % | 100 / 100 % |
+
+- **Recognition is better for women in every comparison** (4 models × accuracy, seen and unseen EER), but every accuracy interval includes zero and most EER intervals overlap. The comparisons share the same 13 women, so the consistency across models is not independent evidence: it may reflect these women's images (lighting, glasses, distance) rather than gender.
+- **Attack success does not differ by gender:** at 1 and 2 of 255 the rates are within about 3 points; of the 28 gender gaps in PGD success (4 models × 7 budgets), one interval excludes zero (`rvit` 4/255: +9 points [+1.5, +18]), about what chance gives.
+- Reported as descriptive; the small groups are a limitation (section 6).
+
 ---
 
 ## 5. Decisions and deviations
@@ -648,6 +748,10 @@ ASA is again the most faithful (same caveat: the curve uses its own game). **Dif
 | 26 Dec | UBIPr models trained from ImageNet weights, not from the VISOB models | Same recipe as VISOB, so the two datasets compare like for like; VISOB initialisation kept as an option |
 | 26 Dec | UBIPr's official masks registered onto our crops (`33`), not our segmentation model | The release cuts each eye at its own framing and resolution; the official masks are ground truth for that dataset, where our DeepLabV3 masks would be a zero-shot guess |
 | 27 Dec | UBIPr explanations on 35 images, 3 per class; reported by CI, not by Holm | 44 test classes, of which 13 persons have images correct for all models with a mask; with 13 persons the Holm floor is 0.13 |
+| 27 Dec | Part attacks compared with the same region shifted elsewhere, not only with the whole image | Separates "which part" from "how many pixels" |
+| 27 Dec | Skin tone dropped as a fairness variable on VISOB; gender on UBIPr instead | ITA varies more with phone and light than between subjects (section 4.25); UBIPr annotates gender, one camera |
+| 28 Dec | AutoAttack without FAB-T | Time; Square already gives the gradient-free check; APGD-CE and APGD-T found almost every success |
+| 28 Dec | Swin-B chosen as the third architecture (over DINOv2 / v3) | A robust Swin exists (RobustBench `Liu2023Comprehensive_Swin-B`), DINOv2 has no robust version; ported with parity checks on branch `swin` |
 
 ---
 
@@ -664,7 +768,7 @@ ASA is again the most faithful (same caveat: the curve uses its own game). **Dif
 - **Phase 2 (25 Dec):**
     - One seed for each of the four phase 2 models; robust-vs-normal and CNN-vs-ViT differences are "on this run".
     - The robust ViT has 9 of 12 blocks frozen and the robust ResNet stages 1–3: robustness is that of the ImageNet features after partial fine-tuning; fully fine-tuned robust models were not trained.
-    - AutoAttack not run; robustness rests on PGD with the masking check (steps, restarts, budget grid, gradient statistics) and on transfer.
+    - AutoAttack not run; robustness rests on PGD with the masking check (steps, restarts, budget grid, gradient statistics) and on transfer. (Superseded 28 Dec: AutoAttack run, section 4.23; FAB-T not run.)
     - Blind labels: 36 images, one annotator; no inter-annotator agreement yet.
     - ASA on 48–62 images per model (images correct for all compared models); masking check on 100, transfer on 300.
     - DeepLIFT is not exact on the ViTs (60–90 % gap); pixel-level claims on ViTs rest on it only qualitatively.
@@ -678,6 +782,11 @@ ASA is again the most faithful (same caveat: the curve uses its own game). **Dif
     - ASA on 35 images of 13 persons per model: no comparison can reach Holm significance (floor 0.13); the explanation results are directional.
     - The zero-shot results (VISOB models on UBIPr, notebook 1) ran but are not recorded (download failed).
     - One seed; both ViTs stopped at the 40-epoch cap.
+- **Extra checks (28 Dec):**
+    - Part attacks on 62 images per model; brow in 3 images (not interpreted).
+    - Mask stability on the two robust models only, ±3 px per part, one part at a time.
+    - Fairness: gender on UBIPr only (13 women in the test), descriptive; skin tone not measurable on VISOB.
+    - AutoAttack without FAB-T.
 
 ---
 
@@ -710,6 +819,10 @@ ASA is again the most faithful (same caveat: the curve uses its own game). **Dif
 | UBIPr `alonso2025` pairing for `p2u_*` | UBIPr notebook 2 again, 27–28 Dec, `results_ubipr_training.zip` (second version) | 463d12a |
 | UBIPr segmentation release checks (structure, grey values, registration test) | CPU scratch notebook on Kaggle, 26 Dec (numbers only; not kept) | the checks are repeated in `33`'s QC |
 | UBIPr masks, masking check, 4 × 4 transfer, ASA + DeepLIFT + Flow (u3) | UBIPr notebook 3 (`phase2-ubipr-robustness.ipynb`), 26–27 Dec, `results_ubipr_robustness.zip` | beac5d2 |
+| Part-restricted attacks, mask stability, skin tone (p2x) | extra checks 1 (`phase2-extra-checks.ipynb`), 27 Dec, `results_extra_checks.zip` | baae615 |
+| UBIPr results by gender (u4) | `phase2-ubipr-fairness.ipynb`, 28 Dec, `results_ubipr_fairness.zip` | 92e0023 |
+| AutoAttack (p2x2) | extra checks 2 (`phase2-extra-checks-2.ipynb`), 27–28 Dec, `results_extra_checks_2.zip` | 4510c1a |
+| Where the part attacks' controls landed (`38`) | extra checks 2b (`phase2-control-composition.ipynb`, CPU), 28 Dec, `results_control_composition.zip` | 92e0023 |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
 
@@ -721,9 +834,9 @@ Phase 1's list (to 5 Dec) is done or carried over below.
 
 1. Merge `phase2` into `main` (pull request; CI must pass); make the repository private; remove `src/generated_masks.zip`.
 2. **UBIPr** (second dataset; CC BY-NC-SA 4.0): **done 27–28 Dec** (sections 4.19–4.22, `alonso2025` pairing included). Still to add: the zero-shot numbers (notebook 1's `results.zip`). Optional: train from the VISOB models instead of ImageNet (one run of about 3 h), or with larger sclera-centred crops, to narrow the gap to published UBIPr results.
-3. **Part-restricted attacks** (perturbation only on skin, iris or sclera + lid, plus equal-area patches) and mask stability under attack: tests whether ASA's part shares predict where attacks work.
-4. Second annotator on the 36 blind images (inter-annotator IoU); erode / dilate sensitivity of ASA.
-5. AutoAttack on `rvit` and `rcnn`; a second seed for both.
-6. Supervisor's suggestion: Swin (a robust Swin exists in RobustBench) and / or DINOv2 / DINOv3 (no robust version): decide against items 2–5 and the GPU quota.
+3. **Part-restricted attacks, control composition and mask stability: done 27–28 Dec** (section 4.24).
+4. Second annotator on the 36 blind images (inter-annotator IoU): open. Border sensitivity of ASA: done (section 4.24).
+5. **AutoAttack: done 28 Dec** (section 4.23). **Second seed:** `phase2-second-seed-training.ipynb` (the four phase 2 models with seed 2, about 2 sessions) and `phase2-second-seed-robustness.ipynb` (masking check and ASA next to seed 1, 1–2 sessions) are ready, not run.
+6. **Swin chosen** (DINOv2 has no robust version): Swin-B pair ported, tested, configs and three notebooks on branch `swin` (`phase2-swin-training`, `-robustness`, `-extra-checks`), not run.
 7. Venue: journal (handoff plan: IEEE T-BIOM or Neurocomputing, submit 5–10 Apr 2027) or conference; decide with the supervisor.
 8. Paper figures from existing files (no GPU): the 2 × 2 robustness table, the transfer heat-map, the three-level explanation figure.
