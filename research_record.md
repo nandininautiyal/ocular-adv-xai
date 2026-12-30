@@ -1,6 +1,6 @@
 # Research record: adversarial attacks, defences and explanations in ocular recognition
 
-Last updated: 29 Dec 2026 (Swin-B pair trained 28 Dec: sections 2 phase 9, 3, 4.26; extra checks added 28 Dec: sections 2 phase 8, 3, 4.23–4.25; UBIPr added 27–28 Dec: sections 2 phase 7, 3, 4.19–4.22; phase 2 added 25 Dec: phase 6, 4.12–4.18). Phase 1 text below is unchanged except where marked. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation (phase 1): 10–11 Dec 2026. Phase 2 (supervisor's asks after the evaluation): a robust ViT, newer explanation methods (DeepLIFT, Shapley Flow), segmentation with SAM; added: a robust CNN.
+Last updated: 30 Dec 2026 (Swin-B robustness and explanations 29–30 Dec: section 4.27; Swin-B pair trained 28 Dec: sections 2 phase 9, 3, 4.26; extra checks added 28 Dec: sections 2 phase 8, 3, 4.23–4.25; UBIPr added 27–28 Dec: sections 2 phase 7, 3, 4.19–4.22; phase 2 added 25 Dec: phase 6, 4.12–4.18). Phase 1 text below is unchanged except where marked. Base paper: Krishnamurthy & Rattani, *ABRobOcular: Adversarial Benchmarking and Robustness Analysis of Datasets and Tools for Ocular-Based User Recognition* (preprint, SSRN 5123794; code `github.com/Bharath-K3/ABRobOcular`, commit 7d117b7). Dataset: Kaggle copy of VISOB (`mubashirulhassan00/visob-augmented-recent`, 134,258 images). BTP evaluation (phase 1): 10–11 Dec 2026. Phase 2 (supervisor's asks after the evaluation): a robust ViT, newer explanation methods (DeepLIFT, Shapley Flow), segmentation with SAM; added: a robust CNN.
 
 **Where we stand (25 Dec, phase 2).** Five models are compared under the same cross-session protocol: a 2 × 2 of **robust / normal × CNN (ResNet-50) / ViT (ViT-S)**, plus phase 1's `attn`. (1) **Robustness comes from robust ImageNet pre-training, not from the architecture:** the robust ResNet and the robust ViT are fooled by PGD on 14 % and 17 % of images at 1/255 (100 images each, no gradient masking), both normal models on 100 %; robust pre-training costs 3–4 points of clean accuracy. (2) **Attacks made on robust models transfer; attacks made on normal models do not** (8/255: 34–78 % vs ≤ 24 %), and almost nothing from outside gets into a robust model. (3) **Phase 1's explanation findings hold on all five models:** defences restore labels but not explanations; failed attacks on the robust models leave the part attributions unchanged. (4) **Three levels of one explanation:** ASA (which parts), Shapley Flow (how the parts' evidence reaches the score; it sums exactly to ASA; the ViTs route 80–86 % of it through the class token), DeepLIFT (pixel detail; exact on the ResNets, 60–90 % off on the ViTs, most faithful after ASA on the robust models). (5) **The eye masks hold on blind labels** drawn from scratch (iris IoU 0.87, sclera 0.68; phase 1's prefilled labels had overstated sclera by 0.20); SAM 2.1 does not improve them and text-prompted SAM 3 fails on eye anatomy. Negative results: an explanation-based attack warning is no better than the model's own margin; adversarial training (phase 1) was not repeated. Open: a second seed, part-restricted attacks (UBIPr: done 27 Dec, below).
 
@@ -8,7 +8,7 @@ Last updated: 29 Dec 2026 (Swin-B pair trained 28 Dec: sections 2 phase 9, 3, 4.
 
 **Extra checks (27–28 Dec).** **AutoAttack confirms the PGD robustness numbers** at 1 and 2 of 255 (robust ResNet 15 % vs PGD 14 % at 1/255, robust ViT 17 % vs 17 %) and finds 5–11 points more at 4/255; Square, which uses no gradients, breaks no image that APGD missed. **Attacks restricted to one eye part show the iris and sclera are weak spots beyond their size:** an attack on the iris fools the robust ResNet 27 points [+16, +39] more often at 8/255 than the same area moved elsewhere, the normal ResNet 47 points more at 2/255; the lid is less vulnerable than the same area elsewhere. Both hold when only controls that fell on skin are kept. **ASA's part results survive a 3-pixel error in every mask border.** On UBIPr, attack success does not differ by gender and recognition is better for women on all four models (13 women: descriptive); skin tone cannot be measured on VISOB's phone images (sections 4.23–4.25).
 
-**Swin-B pair (28 Dec, robustness running).** A third architecture, a windowed hierarchical transformer: the robust Swin-B (RobustBench `Liu2023Comprehensive_Swin-B`) and the normal one (timm, ImageNet-1k) trained with the same recipe. Robust pre-training again costs clean accuracy (test 90.6 % vs 95.8 %; unseen-subject EER 5.47 % vs 4.26 %); the normal Swin is the second-best open-set model of the project after the normal ResNet, and the robust Swin beats the robust ViT on unseen subjects (section 4.26). Its robustness and explanations come from Swin notebooks 2 and 3.
+**Swin-B pair (28–30 Dec).** A third architecture, a windowed hierarchical transformer: the robust Swin-B (RobustBench `Liu2023Comprehensive_Swin-B`) and the normal one (timm, ImageNet-1k) trained with the same recipe. Robust pre-training again costs clean accuracy (test 90.6 % vs 95.8 %; unseen-subject EER 5.47 % vs 4.26 %; section 4.26). **The robust Swin is robust, with no gradient masking:** PGD fools it on 13 / 46 / 86 % of images at 1 / 2 / 4 of 255, the same as the robust ResNet (14 / 44 / 86 %). **The other findings repeat on Swin:** attacks made on it transfer to every other model (47–75 % at 8/255) while attacks made on the normal Swin reach no robust model; defences restore labels, not explanations; ASA is the most faithful explanation (section 4.27). The Swin extra checks (part attacks, mask stability, AutoAttack) are still to run.
 
 **Phase 1 summary (3 Dec).** On the base paper's model, everything is run: the corrected attacks (C1) reach 100 % success with PGD, BIM and CW at 1/255; attacks move explanations off the iris even when they fail to flip the label (C2, with validated masks); JPEG and bit-depth defences fall to adaptive attacks at every budget, and a restored label does not bring back the explanation (C3). For the extension asked for by the supervisor: validated eye masks (done), two attention models under a leak-free cross-session protocol (done), the base paper's head and plain pooling under the same protocol (done: the base paper's head has twice the open-set error of any pooling head; learned attention is best, and mask supervision costs part of its gain), part-level Shapley explanations under attack (done: the most faithful attribution in every model; attacks turn iris and sclera against the true identity; the mask-supervised attention map looks anatomical but does not reflect what drives the decision). On the defence side (3 Dec): adversarial fine-tuning of the attention model gave no robust model within our compute (section 4.10); an explanation-consistency detector built on ASA (explain the input and its JPEG copy, flag disagreement) is the best of six detectors on the attention model at 5 % false alarms, 19–39 points above Feature Squeezing, but not on the base paper's head, and, like every detector tested, it fails against attacks built through the squeezer (section 4.11).
 
@@ -37,7 +37,7 @@ Last updated: 29 Dec 2026 (Swin-B pair trained 28 Dec: sections 2 phase 9, 3, 4.
 | P7 | AutoAttack on the five VISOB models | **Done**: PGD's numbers hold at 1–2/255; AutoAttack adds 5–11 points at 4/255; Square adds nothing (no sign of masking) | Extra checks 2, 28 Dec (section 4.23) |
 | P8 | Part-restricted attacks; mask stability | **Done**: iris and sclera are weak spots beyond their size, the lid is not (also with controls on skin only); ASA stable under ±3 px border errors | Extra checks 1 and 2b, 27–28 Dec (section 4.24) |
 | P9 | Fairness | **Partial**: UBIPr gender, descriptive (13 women); VISOB skin tone not measurable | Extra checks 1 and UBIPr fairness, 27–28 Dec (section 4.25) |
-| P10 | Third architecture: robust and normal Swin-B | **Trained**: parity passed, test 90.6 % / 95.8 %, P3 EER 5.47 % / 4.26 %; robustness, transfer, explanations and extra checks running | Swin notebook 1, 28 Dec (section 4.26) |
+| P10 | Third architecture: robust and normal Swin-B | **Done except extra checks**: parity passed; test 90.6 % / 95.8 %; robust Swin PGD 1/255 13 %, no masking; 7 × 7 transfer; ASA + DeepLIFT + Flow on 42 images; findings 1–5 repeat | Swin notebooks 1 and 2, 28–30 Dec (sections 4.26, 4.27) |
 
 Related work to position against: AttNet (Zhao & Kumar, TIFS 2018: fixed gain inside the eye region, masks needed at test time), Doh et al. 2024 (KernelSHAP over face regions), Chakraborty et al., CVPR-W 2022 (heatmap shift under attack in face recognition), SAD (arXiv 2020, explanation restoration), Ye et al., IJIS 2021 (explanation-based detection). For the detector (section 4.11): Feature Squeezing (Xu, Evans & Qi, NDSS 2018: prediction change under squeezers), ML-LOO (Yang et al., AAAI 2020: dispersion of feature attributions), Ko et al., AdvML 2021 (unsupervised detection from model explanations), PASA (Bhusal et al., 2024: sensitivity of prediction and attribution to noise), and Carlini & Wagner, AISec 2017 (detectors bypassed by adaptive attacks).
 
@@ -140,7 +140,10 @@ Branch `extra-checks` (from `main` after the UBIPr merge; `main` merged in again
 Branch `swin` (from `extra-checks`, 76d398a; `main` merged in after the extra-checks merge).
 
 - **28 Dec, Swin notebook 1** (`phase2-swin-training.ipynb`, commit 76d398a, 2 × T4, 8.8 h, one session): script 28 converted both Swin-B models (parity passed), then 03 → 04 → 15 on each (robust Swin on GPU 0: 460 min of training, 40 epochs; normal Swin on GPU 1: 372 min, early stop at 31). Section 4.26.
-- Swin notebooks 2 (robustness and explanations, run p2s) and 3 (extra checks, run p2sx): next.
+- **29 Dec, Swin notebook 2, session 1** (`phase2-swin-robustness.ipynb`, run p2s, commit ab8c4e9, 3.4 h): ASA timing runs on both Swins (4 images each); masking check `24` on the robust Swin only (169 min; the normal Swin left out to save quota, see section 5). `29` and the robust Swin's `22` ran out of T4 memory (`ResourceExhaustedError` at 16 images per attack batch: `29` holds all seven models on one GPU; DeepLIFT doubles the batch); the Swin notebooks now attack 4 images at a time (`SWIN_BATCH = 4`).
+- **29 Dec, session 2** (commit d74c307, 11.3 h): ASA + DeepLIFT + Flow on the robust Swin (42 images, 255 min); 7 × 7 transfer `29` (150 images, 436 min, 46 min per attack for each Swin source); ASA on the normal Swin, stopped by the time limit and resumed.
+- **30 Dec, session 3:** ASA on the normal Swin finished. Every row check passed in both reports. Section 4.27.
+- Swin notebook 3 (extra checks, run p2sx): next.
 
 ---
 
@@ -740,6 +743,37 @@ Same data, split (17,114 / 5,365 / 22,407 images, 300 classes; class list identi
 - **The robust Swin reached the 40-epoch cap** with validation loss still falling slowly (4.43 → 4.41 over the last two epochs) at the minimum learning rate (1e-6); longer training would change little.
 - One seed per model. Robustness (masking check, transfer, AutoAttack) and explanations: Swin notebooks 2 and 3.
 
+### 4.27 The Swin-B pair: robustness, transfer and explanations (Swin notebook 2, run p2s, 29–30 Dec)
+
+**Robustness and the masking check (`24`, 100 images, 1 per class, seed 2).** PGD success on the robust Swin at budgets of 1 / 2 / 4 / 8 of 255: **13 %** [8, 21] / **46 %** [37, 56] / **86 %** [78, 91] / 100 %; 10 → 50 → 200 steps change nothing (1/255: 13 / 13 / 13 %; 4/255: 85 / 86 / 86 %), 5 random restarts find nothing more, success rises monotonically with the budget to 100 %, and no gradient is zero or non-finite (median zero share 0). **`masking_flags`: none.** The robust Swin is as robust as the robust ResNet (14 / 44 / 86 %) and slightly more than the robust ViT (17 / 48 / 91 %, section 4.13). The normal Swin was not put through `24` (section 5); in the transfer run every attack crafted on it fools it on 100 % of images from 1/255.
+
+**Transfer (`29`, 150 images correct for all seven models, PGD 20 steps, 8/255, no defence).** Success rate, rows = model the attack was crafted on, columns = model attacked:
+
+| crafted on ↓ / attacked → | `rvit` | `cvit` | `attn` | `rcnn` | `ccnn` | `rswin` | `cswin` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `rvit` | 100 % | 83 % | 58 % | 41 % | 58 % | 52 % | 61 % |
+| `rcnn` | 45 % | 67 % | 63 % | 100 % | 71 % | 29 % | 60 % |
+| **`rswin`** | **75 %** | **72 %** | **47 %** | **49 %** | **49 %** | 99 % | **65 %** |
+| `cvit` | 0 % | 100 % | 4 % | 1 % | 11 % | 0 % | 21 % |
+| `attn` | 0 % | 15 % | 100 % | 1 % | 23 % | 0 % | 15 % |
+| `ccnn` | 0 % | 15 % | 11 % | 1 % | 100 % | 0 % | 5 % |
+| **`cswin`** | **0 %** | **23 %** | **4 %** | **1 %** | **15 %** | **0 %** | 100 % |
+
+- **Attacks crafted on the robust Swin transfer to every model** (47–75 %), like those crafted on the robust ViT and ResNet; **attacks crafted on the normal Swin reach no robust model** (0–1 %) and at most 23 % of the normal ones.
+- **The robust Swin is the hardest model to reach from outside:** 52 % from the robust ViT, 29 % from the robust ResNet, 0 % from every normal model.
+- The pattern is the same with JPEG and with MIM (`summary_transfer_p2s.json`).
+
+**Explanations (`22`, 42 images, 1 per class, correct for all seven models: p2c's probes; PGD, FGSM, BPDA-PGD at 1, 2, 4 of 255; JPEG 75 and 4-bit depth; blur / mean / inpaint hiding; DeepLIFT; Shapley Flow over Swin's 7 × 7 final grid).** Every row check passed in both reports (efficiency gap ≤ 3e-14; Flow sums to ASA within 8e-6). Attack success at 1 / 2 / 4 of 255: robust Swin PGD 12 / 31 / 79 %, FGSM 7 / 21 / 57 %, BPDA-PGD through JPEG 12 / 31 / 71 %; normal Swin PGD 100 / 100 / 100 %, FGSM 88 / 95 / 95 %, BPDA-PGD through JPEG 100 / 100 / 100 %, through bit depth 50 / 81 / 100 %.
+
+- **Where the models look (clean images, share of the evidence, blur):** the robust Swin, like the other robust models, relies less on skin and more on the iris (skin 0.32, iris 0.24; robust ResNet 0.35 / 0.27, robust ViT 0.34 / 0.29) than the normal ones (normal Swin skin 0.55, iris 0.19; normal ResNet 0.62 / 0.15).
+- **Failed attacks on the robust Swin leave the part attributions nearly unchanged:** no shift of a part's share (attack minus noise control) survives Holm correction for failed PGD or FGSM attacks at any budget (PGD 1/255, 37 images: iris −0.000 [−0.020, +0.019], sclera −0.017, lid −0.002). Skin loses a little share in the uncorrected intervals (−0.03 at PGD 1/255 to −0.13 at FGSM 4/255), so "unchanged" is approximate on Swin, as on UBIPr (section 4.22). Successful attacks move every part (PGD 4/255: iris −0.33 [−0.43, −0.23], skin −0.56).
+- **Defences restore labels, not explanations, on both Swins.** Distance of the defended attribution from the defended clean one, minus the same distance for a noisy image (share, blur): robust Swin +0.13 to +0.68 under every attack and defence (Holm < 1e-9 in all 18 rows); there the defended attribution stays as far from the clean one as the undefended attack's (PGD 1/255 + JPEG: attack 0.154, defended 0.158, control 0.010). On the normal Swin JPEG restores the label after plain PGD at 1/255 on 93 % of fooled images (bit depth 64 %) and pulls the attribution part of the way back (attack 1.30, defended 0.24, control 0.07; difference +0.16 [+0.12, +0.21]), but **adaptive BPDA-PGD removes that effect** (it still fools the defended model on 100 % of images; defended distance 1.24, difference +1.17 [+1.12, +1.22]).
+- **ASA is the most faithful explanation on both Swins** (deletion AUC, clean, blur; lower = more faithful): robust Swin ASA −0.01, DeepLIFT 0.20, LayerCAM 0.27, Eigen-CAM 0.33, random 0.47; normal Swin ASA 0.15, LayerCAM 0.19, Eigen-CAM 0.19, DeepLIFT 0.34, random 0.39.
+- **DeepLIFT is not exact on Swin:** the median relative summation gap over all rows is 0.68 on the robust Swin and 1.12 on the normal Swin (ViTs 0.6–0.9, ResNets 0.00); on the normal Swin DeepLIFT is no more faithful than random in most conditions. Pixel-level DeepLIFT on Swin is qualitative only.
+- **Shapley Flow:** Swin has no class token, so all evidence passes through the 7 × 7 regions; under successful attacks the flow through every eye region and skin falls (normal Swin PGD 1/255: skin −1.24, iris −0.26 of the score change); under failed attacks on the robust Swin no region's flow shift survives Holm.
+- **Verification:** on the normal Swin every attack cuts the genuine-pair cosine score from 0.92 to 0.12–0.60 (all Holm < 1e-10) and leaves impostor scores unchanged (within 0.02).
+- Small probe set: 42 images of 42 subjects, one seed.
+
 ---
 
 ## 5. Decisions and deviations
@@ -785,6 +819,8 @@ Same data, split (17,114 / 5,365 / 22,407 images, 300 classes; class list identi
 | 27 Dec | Skin tone dropped as a fairness variable on VISOB; gender on UBIPr instead | ITA varies more with phone and light than between subjects (section 4.25); UBIPr annotates gender, one camera |
 | 28 Dec | AutoAttack without FAB-T | Time; Square already gives the gradient-free check; APGD-CE and APGD-T found almost every success |
 | 28 Dec | Swin-B chosen as the third architecture (over DINOv2 / v3) | A robust Swin exists (RobustBench `Liu2023Comprehensive_Swin-B`), DINOv2 has no robust version; ported with parity checks on branch `swin` |
+| 29 Dec | Swin notebook 2: masking check on the robust Swin only | GPU quota (about 3 h per Swin-B model); a normal model fails at 1/255 and every earlier normal model had no flags; the normal Swin is 100 % fooled from 1/255 in the transfer run |
+| 29 Dec | Swin-B attacked 4 images at a time (`SWIN_BATCH = 4`) in 22, 29, 34, 35, 37 | 16 ran out of T4 memory; batch size does not change any result, only the run time |
 | 28 Dec | Swin: stages 1–3 frozen, input resized 256 → 224 inside the model | Partial fine-tuning as for the ViTs and ResNets (the robust features are kept); the resize keeps every budget, mask and attack in the 256 × 256 image space of the other models |
 
 ---
@@ -821,7 +857,7 @@ Same data, split (17,114 / 5,365 / 22,407 images, 300 classes; class list identi
     - Mask stability on the two robust models only, ±3 px per part, one part at a time.
     - Fairness: gender on UBIPr only (13 women in the test), descriptive; skin tone not measurable on VISOB.
     - AutoAttack without FAB-T.
-- **Swin (29 Dec):** one seed; the robust Swin stopped at the 40-epoch cap; stages 1–3 frozen (robustness is that of robust ImageNet features after partial fine-tuning); DeepLIFT is approximate on Swin (LayerNorm, softmax), as on the ViTs.
+- **Swin (29–30 Dec):** one seed; the robust Swin stopped at the 40-epoch cap; stages 1–3 frozen (robustness is that of robust ImageNet features after partial fine-tuning); DeepLIFT is far from exact on Swin (median gap 0.68 robust, 1.12 normal); no masking check on the normal Swin; ASA on 42 images; the robust Swin's skin share moves slightly under failed attacks (uncorrected).
 
 ---
 
@@ -858,6 +894,7 @@ Same data, split (17,114 / 5,365 / 22,407 images, 300 classes; class list identi
 | UBIPr results by gender (u4) | `phase2-ubipr-fairness.ipynb`, 28 Dec, `results_ubipr_fairness.zip` | 92e0023 |
 | AutoAttack (p2x2) | extra checks 2 (`phase2-extra-checks-2.ipynb`), 27–28 Dec, `results_extra_checks_2.zip` | 4510c1a |
 | Where the part attacks' controls landed (`38`) | extra checks 2b (`phase2-control-composition.ipynb`, CPU), 28 Dec, `results_control_composition.zip` | 92e0023 |
+| Swin masking check, 7 × 7 transfer, ASA + DeepLIFT + Flow (p2s) | Swin notebook 2 (`phase2-swin-robustness.ipynb`), 29–30 Dec, `summary_masking_rswin.json`, `summary_transfer_p2s.json`, `matrix_transfer_p2s.csv`, `summary_asa_p2s_rswin.json`, `summary_asa_p2s_cswin.json`, `analysis_asa/p2s_rswin/`, `analysis_asa/p2s_cswin/`, `*_all_models.csv` | ab8c4e9 (24), d74c307 (22, 29) |
 | Swin-B weights, training, 04, 15 | Swin notebook 1 (`phase2-swin-training.ipynb`), 28 Dec, `swin_*_swin.json`, `run_` / `results_` / `history_` / `summary_` / `verification_summary_p2_*_swin_swin_gap_s1.*`, `summary_training_p2.csv` | 76d398a |
 
 Result files are kept in the Kaggle notebook outputs (private) and are not committed. The 27 Oct and 25 Oct outputs are also on Deepanshu's laptop (`D:\TempCLG\results`).
@@ -873,6 +910,6 @@ Phase 1's list (to 5 Dec) is done or carried over below.
 3. **Part-restricted attacks, control composition and mask stability: done 27–28 Dec** (section 4.24).
 4. Second annotator on the 36 blind images (inter-annotator IoU): open. Border sensitivity of ASA: done (section 4.24).
 5. **AutoAttack: done 28 Dec** (section 4.23). **Second seed:** `phase2-second-seed-training.ipynb` (the four phase 2 models with seed 2, about 2 sessions) and `phase2-second-seed-robustness.ipynb` (masking check and ASA next to seed 1, 1–2 sessions) are ready, not run.
-6. **Swin chosen** (DINOv2 has no robust version): both Swin-B models trained 28 Dec (section 4.26). Next: `phase2-swin-robustness.ipynb` (masking check, 7 × 7 transfer, ASA + DeepLIFT + Flow) and `phase2-swin-extra-checks.ipynb` (part attacks, mask stability, AutoAttack), then merge `swin` into `main`.
+6. **Swin:** trained (section 4.26); robustness, transfer and explanations done (section 4.27). Next: `phase2-swin-extra-checks.ipynb` (part attacks, mask stability, AutoAttack; about 15–20 GPU h), then merge `swin` into `main`.
 7. Venue: journal (handoff plan: IEEE T-BIOM or Neurocomputing, submit 5–10 Apr 2027) or conference; decide with the supervisor.
 8. Paper figures from existing files (no GPU): the 2 × 2 robustness table, the transfer heat-map, the three-level explanation figure.

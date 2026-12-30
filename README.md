@@ -53,7 +53,10 @@ Main results (details, numbers and caveats in `research_record.md`):
    cannot be measured from VISOB's phone images.
 11. **A third architecture, Swin-B** (robust and normal; windowed hierarchical transformer): trained with the
    same recipe. Robust pre-training again costs clean accuracy (test 90.6 % vs 95.8 %); the normal Swin is the
-   second-best model on unseen people (EER 4.26 %). Robustness and explanations of the Swin pair are running.
+   second-best model on unseen people (EER 4.26 %). The robust Swin is robust with no gradient masking (PGD 1/255:
+   13 %, like the robust ResNet's 14 %); attacks crafted on it transfer to every model (47-75 % at 8/255), attacks
+   crafted on the normal Swin reach no robust model; defences restore labels, not explanations; ASA is again the most
+   faithful explanation, and DeepLIFT is far from exact on Swin.
 
 All new models are trained and evaluated on a leak-free protocol: cross-session (train on enrollment,
 test on verification images), synthetic frames left out, verification on 283 unseen subjects (EER,
@@ -87,7 +90,7 @@ Section numbers refer to `research_record.md`.
 | `phase2-control-composition.ipynb` | extra checks 2b (CPU): where the part attacks' controls landed (38), part vs control on skin-only controls | 4.24 |
 | `phase2-ubipr-fairness.ipynb` | UBIPr results by gender: verification (15 x1 subsets), accuracy and PGD success (39) | 4.25 |
 | `phase2-swin-training.ipynb` | Swin notebook 1: converts the robust and normal Swin-B (28, parity), trains `swin_gap` on each (03), evaluates (04, 15) | 4.26 |
-| `phase2-swin-robustness.ipynb` | Swin notebook 2: masking check (24) on both Swins, 7 x 7 transfer (29), ASA + DeepLIFT + Shapley Flow (22, 23) | running |
+| `phase2-swin-robustness.ipynb` | Swin notebook 2: masking check (24) on the robust Swin, 7 x 7 transfer (29), ASA + DeepLIFT + Shapley Flow (22, 23) on both | 4.27 |
 | `phase2-swin-extra-checks.ipynb` | Swin notebook 3: part attacks (34), mask stability (35), AutoAttack (37) on the Swins | running |
 | `phase2-second-seed-training.ipynb`, `phase2-second-seed-robustness.ipynb` | the four phase 2 models trained again with seed 2, then masking check and ASA next to seed 1; not yet run | - |
 
