@@ -143,3 +143,67 @@ def test_script_rows_and_summary(inputs, tmp_path):  # noqa: F811
         assert cum == sorted(cum) and cum[-1] == per["aa"]["k"]
     assert s["per_level"]["32"]["aa"]["rate"] >= s["per_level"]["1"]["aa"]["rate"]
     assert json.loads((tmp_path / "summary_aa_t.json").read_text())["not_run"].startswith("FAB-T")
+
+
+def test_script_resumes_after_a_stop(inputs, tmp_path, monkeypatch):  # noqa: F811
+    # a run stopped after APGD-CE starts again at APGD-T and gives the same result as a run never stopped
+    argv = ["--ckpt", str(inputs["ckpt"]), "--correct-csv", str(inputs["csv"]), "--max-images", "4",
+            "--levels", "2", "--n-iter", "5", "--n-target", "2", "--square-queries", "30", "--pgd-steps", "3",
+            "--batch-size", "3", "--tag", "r"]
+    whole = s37.main(argv + ["--out-dir", str(tmp_path / "whole")])
+    real_save, real_apgd = s37._save_state, s37.aa.apgd
+
+    def save_then_stop(path, key, done, *a, **k):
+        real_save(path, key, done, *a, **k)
+        if "apgd-ce" in done:
+            raise KeyboardInterrupt("session time limit")
+
+    monkeypatch.setattr(s37, "_save_state", save_then_stop)
+    try:
+        s37.main(argv + ["--out-dir", str(tmp_path / "cut")])
+    except KeyboardInterrupt:
+        pass
+    assert (tmp_path / "cut" / "partial_aa_r_l2.npz").exists()
+    assert not (tmp_path / "cut" / "summary_aa_r.json").exists()
+
+    ce_calls = []
+
+    def counted(*a, **k):
+        ce_calls.append(k.get("loss"))
+        return real_apgd(*a, **k)
+
+    monkeypatch.setattr(s37, "_save_state", real_save)
+    monkeypatch.setattr(s37.aa, "apgd", counted)
+    again = s37.main(argv + ["--out-dir", str(tmp_path / "cut"), "--square-batch-size", "4"])
+    assert "ce" not in ce_calls                                  # APGD-CE was not run again
+    assert not (tmp_path / "cut" / "partial_aa_r_l2.npz").exists()
+    a = pd.read_csv(tmp_path / "whole" / "rows_aa_r.csv")
+    b = pd.read_csv(tmp_path / "cut" / "rows_aa_r.csv")
+    cols = ["pgd_success", "apgd_ce_success", "apgd_t_success", "square_success", "aa_success", "first_stage"]
+    pd.testing.assert_frame_equal(a[cols], b[cols])
+    assert again["per_level"]["2"]["aa"] == whole["per_level"]["2"]["aa"]
+    assert again["square_batch_size"] == 4
+
+    # other settings: the saved progress is not used
+    monkeypatch.setattr(s37, "_save_state", save_then_stop)
+    try:
+        s37.main(argv + ["--out-dir", str(tmp_path / "other")])
+    except KeyboardInterrupt:
+        pass
+    monkeypatch.setattr(s37, "_save_state", real_save)
+    ce_calls.clear()
+    s37.main([a if a != "5" else "6" for a in argv] + ["--out-dir", str(tmp_path / "other")])
+    assert "ce" in ce_calls
+
+
+def test_script_compiled_matches_eager(inputs, tmp_path):  # noqa: F811
+    argv = ["--ckpt", str(inputs["ckpt"]), "--correct-csv", str(inputs["csv"]), "--max-images", "4",
+            "--levels", "2", "--n-iter", "5", "--n-target", "2", "--square-queries", "30", "--pgd-steps", "3",
+            "--batch-size", "3", "--tag", "c"]
+    fast = s37.main(argv + ["--out-dir", str(tmp_path / "fast")])
+    slow = s37.main(argv + ["--out-dir", str(tmp_path / "slow"), "--no-compile"])
+    assert fast["compiled"] and not slow["compiled"]
+    a = pd.read_csv(tmp_path / "fast" / "rows_aa_c.csv")
+    b = pd.read_csv(tmp_path / "slow" / "rows_aa_c.csv")
+    assert (a.aa_success == b.aa_success).all()
+    assert abs(a.margin_after_aa - b.margin_after_aa).max() < 1e-3

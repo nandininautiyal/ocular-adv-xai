@@ -143,7 +143,8 @@ Branch `swin` (from `extra-checks`, 76d398a; `main` merged in after the extra-ch
 - **29 Dec, Swin notebook 2, session 1** (`phase2-swin-robustness.ipynb`, run p2s, commit ab8c4e9, 3.4 h): ASA timing runs on both Swins (4 images each); masking check `24` on the robust Swin only (169 min; the normal Swin left out to save quota, see section 5). `29` and the robust Swin's `22` ran out of T4 memory (`ResourceExhaustedError` at 16 images per attack batch: `29` holds all seven models on one GPU; DeepLIFT doubles the batch); the Swin notebooks now attack 4 images at a time (`SWIN_BATCH = 4`).
 - **29 Dec, session 2** (commit d74c307, 11.3 h): ASA + DeepLIFT + Flow on the robust Swin (42 images, 255 min); 7 × 7 transfer `29` (150 images, 436 min, 46 min per attack for each Swin source); ASA on the normal Swin, stopped by the time limit and resumed.
 - **30 Dec, session 3:** ASA on the normal Swin finished. Every row check passed in both reports. Section 4.27.
-- Swin notebook 3 (extra checks, run p2sx): next.
+- **30 Dec – 1 Jan, Swin notebook 3, session 1** (`phase2-swin-extra-checks.ipynb`, run p2sx, account A, commit c2f8a07, 11.3 h, no smoke run): **no step finished.** The two GPUs started with the robust Swin's AutoAttack at 1/255 and 2/255; both passed APGD-CE (40 min; 12 and 46 of 100 images broken) and APGD-T (329 and 212 min; 13 and 46 broken) and were still in Square (5,000 queries, 4 images per batch, eager calls) when the session stopped; `37` saved nothing before the end of a budget, so the session is lost, and the part attacks, queued behind, never started. Changes: `37` saves its progress after every stage and continues from it, calls the network as one compiled graph, and runs Square on 32 images per batch (forward passes only); the notebook runs the short steps first and shares the steps between the GPUs by estimated time. The two stage counts above are not results (no Square, no summary) but agree with the masking check (13 and 46 %).
+- Swin notebook 3, session 2: next.
 
 ---
 
@@ -821,6 +822,7 @@ Same data, split (17,114 / 5,365 / 22,407 images, 300 classes; class list identi
 | 28 Dec | Swin-B chosen as the third architecture (over DINOv2 / v3) | A robust Swin exists (RobustBench `Liu2023Comprehensive_Swin-B`), DINOv2 has no robust version; ported with parity checks on branch `swin` |
 | 29 Dec | Swin notebook 2: masking check on the robust Swin only | GPU quota (about 3 h per Swin-B model); a normal model fails at 1/255 and every earlier normal model had no flags; the normal Swin is 100 % fooled from 1/255 in the transfer run |
 | 29 Dec | Swin-B attacked 4 images at a time (`SWIN_BATCH = 4`) in 22, 29, 34, 35, 37 | 16 ran out of T4 memory; batch size does not change any result, only the run time |
+| 1 Jan | `37` resumable by stage, compiled network, Square at 32 images per batch (`SQUARE_BATCH`) | The first Swin run spent 11.3 h without finishing a budget; none of these changes alters the attacks (same seeds and settings; the compiled network gives the same successes as eager calls in the tests) |
 | 28 Dec | Swin: stages 1–3 frozen, input resized 256 → 224 inside the model | Partial fine-tuning as for the ViTs and ResNets (the robust features are kept); the resize keeps every budget, mask and attack in the 256 × 256 image space of the other models |
 
 ---
